@@ -45,7 +45,7 @@ async def upload_file(
         raise HTTPException(400, detail="File is empty after parsing")
 
     user_config = await ModelConfigRepo(db).load(session.user_id)
-    sess = await get_or_create_session(session_id, provider, user_config=user_config)
+    sess = await get_or_create_session(session_id, provider, user_config=user_config, user_id=session.user_id)
     if sess.user_id and sess.user_id != session.user_id:
         raise HTTPException(403)
 

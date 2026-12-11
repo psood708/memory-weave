@@ -15,8 +15,8 @@ class SQLiteMetricsRepository(MetricsRepository):
 
     async def write_turn(self, turn: TurnMetrics) -> None:
         await self._db.execute(
-            "INSERT OR IGNORE INTO sessions (id, turn_count) VALUES (?, 0)",
-            (turn.session_id,),
+            "INSERT OR IGNORE INTO sessions (id, user_id, turn_count) VALUES (?, ?, 0)",
+            (turn.session_id, turn.user_id),
         )
         await self._db.execute(
             """

@@ -27,6 +27,7 @@ class TurnMetrics:
     judge_score: float | None = None
     judge_reasoning: str | None = None
     judge_metric_breakdown: dict = field(default_factory=dict)
+    user_id: str | None = None
 
 
 @dataclass

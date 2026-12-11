@@ -328,6 +328,7 @@ async def build_read_graph_with_state(
     provider: str | None = None,
     user_config=None,
     kg_backend=None,
+    user_id: str = "",
 ) -> GraphWithAgents:
     """Read-only graph: retrieval + conversational only, no write_node.
     Use for the API hot path; fire writes separately in a background task."""
@@ -335,7 +336,6 @@ async def build_read_graph_with_state(
     from memoryweave.memory.kg_store import KnowledgeGraphStore
 
     sid = session_id or str(uuid.uuid4())
-    user_id = user_config.user_id if user_config else ""
     working = WorkingMemoryAgent()
     episodic = EpisodicMemoryAgent(session_id=sid)
 

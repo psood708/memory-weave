@@ -218,8 +218,12 @@ LLM_PROVIDER=groq        # or: ollama | huggingface
 ### 2. Start all services
 
 ```bash
-docker compose up --build
+docker compose up -d --build --force-recreate
 ```
+
+`--force-recreate` matters: if a start ever fails (for example, a port is already in use), Docker keeps the half-configured containers and every later plain `up` fails too. Your data is in volumes and is kept.
+
+With `LLM_PROVIDER=ollama`, start the Ollama app first.
 
 This starts 5 services: `postgres`, `chroma`, `redis`, `api`, `frontend`.
 

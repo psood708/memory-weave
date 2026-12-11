@@ -95,6 +95,7 @@ class TokenMetricsWorker:
                 kg_cosine_distance=kg_distance,
                 retrieval_latency_ms=event.retrieval_latency_ms,
                 total_latency_ms=event.total_latency_ms,
+                user_id=event.user_id or None,
             )
             await self._repo.write_turn(turn)
             return turn_id

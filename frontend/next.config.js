@@ -17,6 +17,8 @@ if (fs.existsSync(rootEnv)) {
 
 const nextConfig = {
   reactStrictMode: true,
+  // Default is 30s without data; local model calls during chat and uploads take longer.
+  experimental: { proxyTimeout: 300_000 },
   // Inject BYPASS_AUTH into the Next.js build so the Edge middleware and all
   // client components can read it.  NEXT_PUBLIC_ makes it available in the
   // browser bundle; plain BYPASS_AUTH makes it available in the Edge runtime.

@@ -19,7 +19,7 @@ services:
   chroma:
     image: chromadb/chroma:1.5.9
     volumes:
-      - chroma_data:/chroma/chroma
+      - chroma_data:/data
     ports:
       - "8001:8000"
     restart: unless-stopped
@@ -76,7 +76,8 @@ services:
       context: .
       dockerfile: Dockerfile.frontend
       args:
-        NEXT_PUBLIC_API_URL: http://localhost:8000
+        NEXT_PUBLIC_API_URL: http://api:8000
+        BYPASS_AUTH: ${BYPASS_AUTH:-false}
     ports:
       - "3000:3000"
     depends_on:
@@ -87,7 +88,7 @@ services:
         required: false
     environment:
       NEXTAUTH_URL: http://localhost:3000
-      NEXT_PUBLIC_API_URL: http://localhost:8000
+      AUTH_TRUST_HOST: "true"
     restart: unless-stopped
 
 volumes:

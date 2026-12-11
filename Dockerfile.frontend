@@ -10,6 +10,9 @@ COPY frontend/ .
 # Inject the API URL at build time (Next.js bakes NEXT_PUBLIC_ vars into the bundle)
 ARG NEXT_PUBLIC_API_URL=http://localhost:8000
 ENV NEXT_PUBLIC_API_URL=$NEXT_PUBLIC_API_URL
+# next.config.js inlines this at build time, so it must match the API container's value
+ARG BYPASS_AUTH=false
+ENV BYPASS_AUTH=$BYPASS_AUTH
 RUN npm run build
 
 FROM node:20-alpine AS runner
@@ -19,5 +22,6 @@ COPY --from=builder /app/.next ./.next
 COPY --from=builder /app/node_modules ./node_modules
 COPY --from=builder /app/package.json ./
 COPY --from=builder /app/public ./public
+COPY --from=builder /app/next.config.js ./
 EXPOSE 3000
 CMD ["npm", "start"]

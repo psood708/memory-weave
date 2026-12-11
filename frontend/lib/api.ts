@@ -77,6 +77,7 @@ export function streamChat(
       const reader = res.body!.getReader();
       const decoder = new TextDecoder();
       let buffer = '';
+      let eventType = '';  // outside the loop: an event and its data can arrive in separate chunks
 
       while (true) {
         const { done, value } = await reader.read();
@@ -86,7 +87,6 @@ export function streamChat(
         const lines = buffer.split('\n');
         buffer = lines.pop() || '';
 
-        let eventType = '';
         for (const line of lines) {
           if (line.startsWith('event: ')) {
             eventType = line.slice(7).trim();
@@ -101,6 +101,8 @@ export function streamChat(
                 callbacks.onDone(data.meta, data.context);
               } else if (eventType === 'memory_updated') {
                 callbacks.onMemoryUpdated();
+              } else if (eventType === 'error') {
+                callbacks.onError(new Error(data.message));
               }
             } catch {}
             eventType = '';
