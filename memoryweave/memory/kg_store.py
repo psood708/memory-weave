@@ -99,16 +99,23 @@ class KnowledgeGraphStore:
             self._node_embeddings[name] = self._embed(self._node_text(name, attrs))
 
     def upsert_edge(self, source: str, target: str, rel_type: str, weight: float = 1.0) -> None:
-        if not self._graph.has_edge(source, target):
-            self._graph.add_edge(
-                source, target,
-                rel_type=rel_type,
-                weight=weight,
-                valid_from=datetime.now(timezone.utc).isoformat(),
-                valid_until=None,
-                is_active=1,
-                superseded_by=None,
-            )
+        if self._graph.has_edge(source, target):
+            data = self._graph[source][target]
+            # one edge per pair: let "used to"/"back at" facts and retired facts take the new relation
+            if rel_type != data.get("rel_type") and (
+                rel_type.startswith("previously_") or data.get("rel_type", "").startswith("previously_")
+            ) or not data.get("is_active", 1):
+                data.update(rel_type=rel_type, is_active=1, valid_until=None, superseded_by=None)
+            return
+        self._graph.add_edge(
+            source, target,
+            rel_type=rel_type,
+            weight=weight,
+            valid_from=datetime.now(timezone.utc).isoformat(),
+            valid_until=None,
+            is_active=1,
+            superseded_by=None,
+        )
 
     def _soft_supersede(
         self,
