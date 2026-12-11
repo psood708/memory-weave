@@ -141,18 +141,19 @@ class FusedResult(BaseModel):
     relationships: list[Relationship]
 
 
-_SPEAKER_NAME = re.compile(r"\b(?:my name is|i am|i'm|call me)\s+([A-Z][\w-]+)", re.I)
+_SPEAKER_NAME = re.compile(r"\b(?i:my name is|i am|i'm|call me)\s+([A-Z][\w-]*)(?![\w'’-])")
 
 
 def _tidy_names(result: FusedResult, text: str) -> FusedResult:
     """The speaker -> "User"; "Project Atlas" (a Project) -> "Atlas"; an entity named just "Preference" -> its description."""
     m = _SPEAKER_NAME.search(text)
-    speaker = m.group(1) if m and m.group(1)[0].isupper() else None
+    # if the model already used "User", any other person is someone else
+    speaker = m.group(1) if m and not any(e.name == "User" for e in result.entities) else None
     renamed = {}
     for e in result.entities:
         name = re.sub(rf"^{re.escape(e.type)}\b[\s:-]*", "", e.name, flags=re.I).strip() or e.description or e.name
-        if e.type == "Person" and name == speaker:  # the model often saves "I am Parth" as "Parth"
-            name, e.description = "User", f"{speaker}, {e.description}".rstrip(", ")
+        if e.type == "Person" and speaker and name.split()[0] == speaker:  # the model often saves "I am Parth" as "Parth"
+            name, e.description = "User", f"{e.name}, {e.description}".rstrip(", ")
         renamed[e.name], e.name = name, name
     for r in result.relationships:
         r.source, r.target = renamed.get(r.source, r.source), renamed.get(r.target, r.target)

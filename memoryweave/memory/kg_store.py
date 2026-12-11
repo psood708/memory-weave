@@ -90,7 +90,12 @@ class KnowledgeGraphStore:
 
     def upsert_node(self, name: str, type_: str, description: str) -> None:
         if self._graph.has_node(name):
-            self._graph.nodes[name]["description"] = description
+            old = self._graph.nodes[name].get("description", "")
+            if name == "User" and old:
+                # the user's name and role live here: add to them, never replace them
+                description = old if description in old else f"{old}; {description}"[:300]
+            if description:
+                self._graph.nodes[name]["description"] = description
         else:
             self._graph.add_node(name, type=type_, description=description)
         # keep embedding cache in sync — only if embedder already loaded

@@ -154,3 +154,24 @@ def test_someone_else_named_in_the_turn_is_not_renamed(tmp_path):
         "relationships": [],
     })
     assert agent.fused_extract("I am working with Daniel.").entities[0].name == "Daniel"
+
+
+def test_possessive_does_not_rename_another_person(tmp_path):
+    agent, _ = _agent_replying(tmp_path, {
+        "importance_score": 0.9,
+        "entities": [{"name": "User", "type": "Person", "description": "manager"},
+                     {"name": "Daniel", "type": "Person", "description": "designer"}],
+        "relationships": [{"source": "User", "target": "Daniel", "rel_type": "manages"}],
+    })
+    result = agent.fused_extract("I am Daniel's manager.")
+    assert [e.name for e in result.entities] == ["User", "Daniel"]
+    assert (result.relationships[0].source, result.relationships[0].target) == ("User", "Daniel")
+
+
+def test_name_given_later_or_in_full_is_still_found(tmp_path):
+    agent, _ = _agent_replying(tmp_path, {
+        "importance_score": 0.9,
+        "entities": [{"name": "Parth Sood", "type": "Person", "description": "builder"}],
+        "relationships": [],
+    })
+    assert agent.fused_extract("I'm building Atlas. My name is Parth Sood.").entities[0].name == "User"
