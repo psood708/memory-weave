@@ -13,13 +13,11 @@ def agent(tmp_path):
 
 
 def test_fused_extract_returns_entities(agent, require_ollama):
-    turn = (
-        "User: My name is Parth and I'm building MemoryWeave using LangGraph.\n"
-        "Assistant: That sounds great, Parth!"
-    )
-    result = agent.fused_extract(turn)
-    names = [e.name.lower() for e in result.entities]
-    assert any("parth" in n for n in names), f"Expected 'Parth' in {names}"
+    # the app extracts from the user's words only
+    result = agent.fused_extract("My name is Parth and I'm building MemoryWeave using LangGraph.")
+    users = [e for e in result.entities if e.name == "User"]
+    # the speaker is saved as "User", with their name in the description
+    assert users and "parth" in users[0].description.lower(), result.entities
 
 
 def test_fused_extract_returns_relationships(agent, require_ollama):
