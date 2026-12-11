@@ -83,3 +83,11 @@ async def test_clear_also_removes_the_redis_working_memory_snapshot():
             app_module.ClearRequest(session_id="s1", target="working"), user_session=USER, db=db
         )
     redis.delete.assert_awaited_once_with("working_mem:s1:u1")
+
+
+def test_both_modes_share_the_short_answer_rules():
+    from memoryweave.agents.graph import _ANSWER_RULES, _BASE_SYSTEM, _QUESTION_SYSTEM
+    assert _BASE_SYSTEM.endswith(_ANSWER_RULES) and _QUESTION_SYSTEM.endswith(_ANSWER_RULES)
+    assert "one short sentence" in _ANSWER_RULES
+    for prompt in (_BASE_SYSTEM, _QUESTION_SYSTEM):
+        assert "narrate" not in prompt and "trace every hop" not in prompt
