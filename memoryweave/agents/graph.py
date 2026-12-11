@@ -131,7 +131,7 @@ def build_graph(session_id: str | None = None):
         ]
         for msg in msgs:
             working.add(msg)
-        turn_content = f"{state['user_input']}\n{state['response']}"
+        turn_content = state["user_input"]  # facts come only from the user's words
 
         t_fused = time.perf_counter()
         fused = kg.fused_extract(turn_content)
@@ -228,7 +228,7 @@ def build_graph_with_state(session_id: str | None = None) -> GraphWithAgents:
         ]
         for msg in msgs:
             working.add(msg)
-        turn_content = f"{state['user_input']}\n{state['response']}"
+        turn_content = state["user_input"]  # facts come only from the user's words
 
         t_fused = time.perf_counter()
         fused = kg.fused_extract(turn_content)

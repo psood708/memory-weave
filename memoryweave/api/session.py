@@ -66,8 +66,8 @@ class SessionState:
                     self.session_id,
                 )
 
-        turn_content = f"{user_input}\n{response}"
-        fused = await asyncio.to_thread(self.kg.fused_extract, turn_content)
+        # facts come from what the user said, never from the assistant's reply
+        fused = await asyncio.to_thread(self.kg.fused_extract, user_input)
         episode = self.episodic.write(msgs, importance_score=fused.importance_score)
         entity_names = await self.kg.update_graph(fused, episode_id=episode.id if episode else "")
         if episode and entity_names:
