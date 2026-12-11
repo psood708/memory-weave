@@ -9,6 +9,12 @@ from memoryweave.auth.models import UserSession
 SECRET = "test-secret-32-chars-minimum-ok!"
 
 
+@pytest.fixture(autouse=True)
+def _auth_enabled(monkeypatch):
+    """The developer's .env may set BYPASS_AUTH=true."""
+    monkeypatch.setattr("memoryweave.auth.session.settings.bypass_auth", False)
+
+
 def _make_token(sub: str = "google-123", email: str = "a@b.com") -> str:
     return jwt.encode(
         {"sub": sub, "email": email, "name": "Test", "exp": time.time() + 3600},

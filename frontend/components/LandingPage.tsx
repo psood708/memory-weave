@@ -566,7 +566,8 @@ export default function LandingPage() {
   const searchParams = useSearchParams();
   const { data: session, status } = useSession();
 
-  const isAuthed = status === 'authenticated' && !!session;
+  const bypassAuth = process.env.NEXT_PUBLIC_BYPASS_AUTH === 'true';
+  const isAuthed = bypassAuth || (status === 'authenticated' && !!session);
 
   // Auto-open modal when middleware redirects unauthenticated users here
   const [auth, setAuth] = useState<'signin' | 'signup' | null>(() => {

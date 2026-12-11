@@ -77,7 +77,8 @@ function Resizer({
 export default function App(props: { initialTab?: Tab }) {
   const [tab, setTab] = useState<Tab>(props.initialTab ?? 'conversation');
   const { data: session } = useSession();
-  const userId = session?.user?.email ?? null;
+  const bypassAuth = process.env.NEXT_PUBLIC_BYPASS_AUTH === 'true';
+  const userId = session?.user?.email ?? (bypassAuth ? 'dev@local' : null);
   const { completedSteps, showOnboarding, markStepDone } = useOnboarding(userId);
   const [conv, setConv] = useState<ChatMessage[]>([]);
   const [budget, setBudget] = useState<Budget>(INITIAL_BUDGET);

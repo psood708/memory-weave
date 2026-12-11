@@ -78,6 +78,9 @@ class Settings(BaseSettings):
     auth_secret: str = ""
     google_client_id: str = ""
     google_client_secret: str = ""
+    # Set BYPASS_AUTH=true in .env to skip JWT verification during local development.
+    # Never enable in production — it grants every request a fixed dev user identity.
+    bypass_auth: bool = False
 
     # Encryption
     encryption_key: str = ""

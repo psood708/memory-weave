@@ -13,11 +13,33 @@ logger = logging.getLogger(__name__)
 _COOKIE_NAME = "authjs.session-token"
 _SECURE_COOKIE_NAME = "__Secure-authjs.session-token"  # Auth.js uses this prefix on HTTPS
 
+# Fixed dev user returned when BYPASS_AUTH=true.  Never set this in production.
+_DEV_USER = UserSession(
+    user_id="00000000-0000-0000-0000-000000000001",
+    email="dev@local",
+    name="Dev User",
+)
+
 
 async def verify_session(
     request: Request,
     db: asyncpg.Connection = Depends(get_db),
 ) -> UserSession:
+    # ── Dev bypass ────────────────────────────────────────────────────────────
+    if settings.bypass_auth:
+        logger.debug("verify_session: BYPASS_AUTH=true — returning dev user")
+        # Ensure the dev user row exists so foreign-key constraints don't fail.
+        await db.execute(
+            """
+            INSERT INTO users (id, google_sub, email, name, provider)
+            VALUES ($1, $2, $3, $4, $5)
+            ON CONFLICT (id) DO NOTHING
+            """,
+            _DEV_USER.user_id, "dev-local", _DEV_USER.email, _DEV_USER.name, "bypass",
+        )
+        return _DEV_USER
+
+    # ── Normal JWT path ───────────────────────────────────────────────────────
     all_cookies = list(request.cookies.keys())
     token = request.cookies.get(_SECURE_COOKIE_NAME) or request.cookies.get(_COOKIE_NAME)
 
