@@ -239,6 +239,20 @@ class KnowledgeGraphStore:
             parts += ["\nRelationships:"] + triple_lines
         return "\n".join(parts)
 
+    def find_link(self, a: str, b: str, max_links: int = 4) -> list[tuple[str, str, str]]:
+        """Shortest chain of active facts between a and b, followed in either direction."""
+        undirected = nx.Graph()
+        for u, v, d in self._graph.edges(data=True):
+            if d.get("is_active", 1):
+                undirected.add_edge(u, v, fact=(u, d.get("rel_type", "related_to"), v))
+        try:
+            path = nx.shortest_path(undirected, a, b)
+        except (nx.NetworkXNoPath, nx.NodeNotFound):
+            return []
+        if len(path) - 1 > max_links:
+            return []
+        return [undirected[x][y]["fact"] for x, y in zip(path, path[1:])]
+
     def traverse_ppr(
         self,
         seed_names: list[str],

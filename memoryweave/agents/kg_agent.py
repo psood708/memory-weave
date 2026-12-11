@@ -270,7 +270,14 @@ class KGAgent:
         else:
             nodes = self._store.traverse(entity_ids, max_hops=settings.kg_traversal_hops)
         self._store._maybe_maintain()
-        return self._store.format_context(nodes)
+        context = self._store.format_context(nodes)
+        # the model can't chain 3+ facts on its own, so hand it the chain
+        # shortcut: links only the first two seeds, extend if questions about 3+ things need it
+        link = self._store.find_link(entity_ids[0], entity_ids[1]) if len(entity_ids) >= 2 else []
+        if link:
+            lines = "\n".join(f"  ({s}, {r.replace('_', ' ')}, {t})" for s, r, t in link)
+            context = f"Link between {entity_ids[0]} and {entity_ids[1]}:\n{lines}\n\n" + context
+        return context
 
     def update_graph_sync(self, fused: FusedResult, episode_id: str) -> list[str]:
         """Update in-memory graph only — no persistence. For legacy sync paths (CLI/demo)."""
