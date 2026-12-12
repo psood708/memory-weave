@@ -305,3 +305,13 @@ def test_superseded_link_is_reactivated(store):
     data = store._graph["Alice"]["Google"]
     assert data["is_active"] == 1 and data["valid_until"] is None and data["superseded_by"] is None
     assert data["weight"] == 0.7
+
+
+def test_forget_edge_removes_only_that_fact(store):
+    store.upsert_edge("Alice", "Google", "works_at")
+    store.upsert_edge("Alice", "Anthropic", "previously_works_at")
+    assert store.forget_edge("Alice", "Google") is True
+    assert not store._graph.has_edge("Alice", "Google")
+    assert store._graph.has_edge("Alice", "Anthropic")
+    assert store._graph.has_node("Google")  # the name stays; only the fact goes
+    assert store.forget_edge("Alice", "Google") is False

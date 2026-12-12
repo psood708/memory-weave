@@ -376,6 +376,7 @@ async def get_memory(
                 degree=graph.degree(name),
                 weight=avg_weight,
                 description=attrs.get("description", ""),
+                kind=node_type,
             )
         )
 
@@ -387,6 +388,7 @@ async def get_memory(
                 t="e_" + tgt.lower().replace(" ", "_"),
                 rel=data.get("rel_type", ""),
                 w=round(data.get("weight", 1.0), 3),
+                active=bool(data.get("is_active", 1)) and not data.get("rel_type", "").startswith("previously_"),
             )
         )
 
@@ -472,6 +474,33 @@ async def clear_memory(
     _sessions.pop(key, None)
 
     return {"cleared": cleared}
+
+
+# ── POST /api/memory/forget ──────────────────────────────────────────────────
+
+class ForgetRequest(BaseModel):
+    session_id: str
+    provider: str = "ollama"
+    source: str  # node names, as /api/memory lists them
+    target: str
+
+
+@app.post("/api/memory/forget")
+async def forget_fact(
+    req: ForgetRequest,
+    user_session: UserSession = Depends(verify_session),
+    db: asyncpg.Connection = Depends(get_db),
+):
+    """Delete one saved fact from the caller's own graph."""
+    row = await db.fetchrow("SELECT user_id FROM sessions WHERE id = $1", req.session_id)
+    if row is not None and row["user_id"] is not None and row["user_id"] != user_session.user_id:
+        raise HTTPException(status_code=403, detail="Not authorized to change this session")
+    user_config = await ModelConfigRepo(db).load(user_session.user_id)
+    session: SessionState = await get_or_create_session(req.session_id, req.provider, user_config=user_config, user_id=user_session.user_id)
+    if not session.kg.store.forget_edge(req.source, req.target):
+        raise HTTPException(status_code=404, detail="No such fact")
+    await session.kg.store.save()
+    return {"forgotten": [req.source, req.target]}
 
 
 # ── GET /api/health ───────────────────────────────────────────────────────────

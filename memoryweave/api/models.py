@@ -68,6 +68,7 @@ class EntityMemory(BaseModel):
     degree: int
     weight: float
     description: str = ""
+    kind: str = ""  # raw node type (Person, Organization, Project…); `type` is the coarse legacy bucket
 
 
 class EdgeMemory(BaseModel):
@@ -75,6 +76,7 @@ class EdgeMemory(BaseModel):
     t: str
     rel: str
     w: float
+    active: bool = True  # False once a newer fact replaced it (shown as past)
 
 
 class BudgetSegment(BaseModel):

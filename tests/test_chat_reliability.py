@@ -91,3 +91,24 @@ def test_both_modes_share_the_short_answer_rules():
     assert "one short sentence" in _ANSWER_RULES
     for prompt in (_BASE_SYSTEM, _QUESTION_SYSTEM):
         assert "narrate" not in prompt and "trace every hop" not in prompt
+
+
+async def test_forget_removes_one_fact_and_saves():
+    store = MagicMock()
+    store.forget_edge.return_value = True
+    store.save = AsyncMock()
+    db = AsyncMock()
+    db.fetchrow = AsyncMock(return_value=None)
+    with patch.object(app_module, "get_or_create_session", AsyncMock(return_value=SimpleNamespace(kg=SimpleNamespace(store=store)))):
+        out = await app_module.forget_fact(app_module.ForgetRequest(session_id="s1", source="User", target="Brightpath"), user_session=USER, db=db)
+    store.forget_edge.assert_called_once_with("User", "Brightpath")
+    store.save.assert_awaited_once()
+    assert out == {"forgotten": ["User", "Brightpath"]}
+
+
+async def test_forget_refuses_someone_elses_session():
+    db = AsyncMock()
+    db.fetchrow = AsyncMock(return_value={"user_id": "someone-else"})
+    with pytest.raises(app_module.HTTPException) as err:
+        await app_module.forget_fact(app_module.ForgetRequest(session_id="s1", source="A", target="B"), user_session=USER, db=db)
+    assert err.value.status_code == 403
