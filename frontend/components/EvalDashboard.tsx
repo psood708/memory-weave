@@ -1,409 +1,110 @@
 'use client';
-import { Fragment, useCallback, useEffect, useState } from 'react';
-import EvalChart from './EvalChart';
-import { Icon } from './Icon';
-import type { MemoryState } from '@/lib/api';
+import { useEffect, useState } from 'react';
 
-type Summary = {
-  turn_count: number;
-  avg_token_efficiency: number;
-  kg_contribution_rate: number;
-  avg_judge_score: number | null;
-};
-
+type Summary = { turn_count: number; avg_token_efficiency: number; kg_contribution_rate: number; avg_judge_score: number | null };
 type Turn = {
-  turn_number: number;
-  system_tokens: number;
-  naive_tokens: number;
-  token_efficiency: number;
-  judge_score: number | null;
-  kg_contributed: boolean;
-  kg_cosine_distance: number | null;
-  retrieval_latency_ms: number | null;
-  total_latency_ms: number | null;
+  turn_number: number; system_tokens: number; naive_tokens: number; token_efficiency: number;
+  judge_score: number | null; kg_contributed: boolean; total_latency_ms: number | null;
 };
-
+type RTurn = {
+  turn_number: number; context_relevance: number | null; faithfulness: number | null; answer_relevance: number | null;
+};
 type Health = { judge_status: 'active' | 'circuit_open'; queue_depth: number };
 
-type RetrievalSummary = {
-  total: number;
-  avg_context_relevance: number | null;
-  avg_faithfulness: number | null;
-  avg_answer_relevance: number | null;
-  kg_seed_hit_rate: number | null;
-  avg_episode_count: number | null;
-  avg_kg_node_count: number | null;
-};
+const pct = (v: number | null | undefined) => (v == null ? '—' : String(Math.round(v * 100)));
+const TILE = (i: number) => ({ margin: 0, fontFamily: 'var(--display)', fontSize: 32, fontWeight: 600, color: `var(--${['accent', 'cyan', 'pink', 'amber'][i]})` });
 
-type RetrievalTurn = {
-  turn_number: number;
-  kg_seed_found: boolean;
-  episode_count: number;
-  kg_node_count: number;
-  context_relevance: number | null;
-  faithfulness: number | null;
-  answer_relevance: number | null;
-  reasoning: string | null;
-};
-
-interface Props {
-  sessionId: string;
-  memoryState?: MemoryState | null;
-}
-
-function ragsColor(v: number | null) {
-  if (v == null) return 'var(--fg-4)';
-  if (v >= 0.7) return 'var(--ok)';
-  if (v >= 0.5) return 'var(--warn)';
-  return 'var(--danger)';
-}
-
-function fmtScore(v: number | null) {
-  return v != null ? (v * 100).toFixed(0) + '%' : '—';
-}
-
-function effClass(v: number) {
-  if (v >= 0.5) return 'eval-eff--high';
-  if (v >= 0.3) return 'eval-eff--mid';
-  return 'eval-eff--low';
-}
-
-function judgeColor(v: number) {
-  if (v >= 0.7) return 'var(--ok)';
-  if (v >= 0.5) return 'var(--warn)';
-  return 'var(--danger)';
-}
-
-export default function EvalDashboard({ sessionId, memoryState }: Props) {
+export default function Insights({ sessionId }: { sessionId: string }) {
   const [summary, setSummary] = useState<Summary | null>(null);
-  const [turns, setTurns] = useState<Turn[]>([]);
+  const [turns, setTurns] = useState<Turn[] | null>(null);
+  const [quality, setQuality] = useState<RTurn[]>([]);
   const [health, setHealth] = useState<Health | null>(null);
-  const [hoveredTurn, setHoveredTurn] = useState<number | null>(null);
-  const [expandedTurn, setExpandedTurn] = useState<number | null>(null);
-  const [retrievalSummary, setRetrievalSummary] = useState<RetrievalSummary | null>(null);
-  const [retrievalTurns, setRetrievalTurns] = useState<RetrievalTurn[]>([]);
-  const [expandedRetTurn, setExpandedRetTurn] = useState<number | null>(null);
-  const apiUrl = '/proxy';
-
-  const load = useCallback(() => {
-    fetch(`${apiUrl}/eval/metrics?session_id=${sessionId}`, { credentials: 'include' })
-      .then(r => r.json())
-      .then(d => { setSummary(d.summary); setTurns(d.turns); })
-      .catch(() => {});
-    fetch(`${apiUrl}/eval/health`, { credentials: 'include' })
-      .then(r => r.json())
-      .then(setHealth)
-      .catch(() => {});
-    fetch(`${apiUrl}/eval/retrieval?session_id=${sessionId}`, { credentials: 'include' })
-      .then(r => r.json())
-      .then(d => {
-        if (d.summary && Object.keys(d.summary).length > 0) setRetrievalSummary(d.summary);
-        if (d.turns) setRetrievalTurns(d.turns);
-      })
-      .catch(() => {});
-  }, [sessionId, apiUrl]);
+  const [failed, setFailed] = useState(false);
 
   useEffect(() => {
-    load();
-    const id = setInterval(load, 5000);
-    return () => clearInterval(id);
-  }, [load]);
+    const get = (path: string) => fetch(`/proxy/eval/${path}`, { credentials: 'include' }).then(r => (r.ok ? r.json() : Promise.reject()));
+    get(`metrics?session_id=${sessionId}`)
+      .then(d => { setSummary(d.summary); setTurns(d.turns ?? []); })
+      .catch(() => { setFailed(true); setTurns([]); });
+    get(`retrieval?session_id=${sessionId}`).then(d => setQuality(d.turns ?? [])).catch(() => {});
+    get('health').then(setHealth).catch(() => {});
+  }, [sessionId]);
 
-  const budget = memoryState?.budget;
-  const budgetUsed = budget?.used ?? 0;
-  const segments = budget?.segments ?? [];
-
-  const sortedTurns = [...turns].sort((a, b) => a.turn_number - b.turn_number);
-
-  const kpis = [
-    {
-      label: 'Token efficiency',
-      value: summary ? (summary.avg_token_efficiency * 100).toFixed(1) : '—',
-      unit: summary ? '%' : '',
-      sub: 'avg vs naive buffer',
-    },
-    {
-      label: 'KG contribution',
-      value: summary ? (summary.kg_contribution_rate * 100).toFixed(1) : '—',
-      unit: summary ? '%' : '',
-      sub: 'turns with KG context',
-    },
-    {
-      label: 'Judge score',
-      value: summary?.avg_judge_score != null ? (summary.avg_judge_score * 100).toFixed(0) : '—',
-      unit: summary?.avg_judge_score != null ? '%' : '',
-      sub: 'avg heuristic quality',
-    },
-    {
-      label: 'Turns recorded',
-      value: summary ? String(summary.turn_count) : '—',
-      unit: '',
-      sub: 'this session',
-    },
-  ];
+  const scored = quality.filter(q => q.context_relevance != null || q.faithfulness != null || q.answer_relevance != null);
+  const avgNaive = turns?.length ? Math.round(turns.reduce((a, t) => a + t.naive_tokens, 0) / turns.length) : 0;
+  const avgUsed = turns?.length ? Math.round(turns.reduce((a, t) => a + t.system_tokens, 0) / turns.length) : 0;
+  const tiles = summary && turns?.length ? [
+    { label: 'Replies measured', value: String(summary.turn_count), note: 'In this chat' },
+    { label: 'Tokens per reply', value: String(avgUsed), note: `${avgNaive} if I sent the whole chat` },
+    { label: 'Replies that used the graph', value: `${Math.round(summary.kg_contribution_rate * 100)}%`, note: 'The rest came from recent turns and past chats' },
+    { label: 'Average answer score', value: summary.avg_judge_score == null ? '—' : `${summary.avg_judge_score.toFixed(1)} / 5`, note: health?.judge_status === 'circuit_open' ? 'Scoring model is paused' : 'From the scoring model' },
+  ] : [];
 
   return (
-    <div className="eval-page">
-      <div className="eval-page-inner">
-
-        {/* ── Header ── */}
-        <div className="eval-ph">
-          <div>
-            <h2>Eval Dashboard</h2>
-            <div className="eval-ph-sub">session · {sessionId.slice(-8)}</div>
-          </div>
-          <div className="eval-ph-right">
-            {health && (
-              <span className={`judge-badge ${health.judge_status === 'active' ? 'judge-badge--active' : 'judge-badge--open'}`}>
-                ● Judge {health.judge_status === 'active' ? 'active' : 'circuit open'}
-              </span>
-            )}
-            <button className="icon-btn" data-tooltip="Refresh metrics" onClick={load}>
-              <Icon name="refresh" size={13} />
-            </button>
-          </div>
+    <main id="main" className="page">
+      <div className="page-inner">
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+          <h1 className="h1">Insights</h1>
+          <p className="lede">How well memory is working in this chat. Updated after each reply. <a className="link" href="/dashboard?tab=docs#insights">How these are measured</a></p>
         </div>
-
-        {/* ── KPI cards ── */}
-        <div className="eval-kpis">
-          {kpis.map(k => (
-            <div className="eval-kpi" key={k.label}>
-              <div className="eval-kpi-label">{k.label}</div>
-              <div className="eval-kpi-value">
-                {k.value}
-                {k.unit && <span className="unit">{k.unit}</span>}
-              </div>
-              <div className="eval-kpi-sub">{k.sub}</div>
-            </div>
-          ))}
-        </div>
-
-        {/* ── Charts (2 columns) ── */}
-        {sortedTurns.length > 0 ? (
-          <div className="eval-charts">
-            <EvalChart turns={turns} hoveredTurn={hoveredTurn} onHover={setHoveredTurn} />
-          </div>
+        {turns === null ? (
+          <p className="lede">Loading…</p>
+        ) : failed ? (
+          <p className="err" role="alert">Could not load Insights. Is the backend running?</p>
+        ) : turns.length === 0 ? (
+          <section className="card"><p className="lede">Nothing measured yet. Send a message in Chat and come back.</p></section>
         ) : (
-          <div className="eval-section">
-            <div className="eval-empty">
-              <p>No eval data yet — send a few messages to start recording metrics.</p>
-            </div>
-          </div>
-        )}
-
-        {/* ── Per-turn breakdown table ── */}
-        {sortedTurns.length > 0 && (
-          <div className="eval-section">
-            <div className="eval-section-head">
-              <span>Per-turn breakdown</span>
-              <span style={{ fontWeight: 400, color: 'var(--fg-4)', textTransform: 'none', letterSpacing: 0 }}>
-                {sortedTurns.length} turns · click row to expand
-              </span>
-            </div>
-            <table className="eval-table">
-              <thead>
-                <tr>
-                  <th>#</th>
-                  <th>MW tokens</th>
-                  <th>Naive</th>
-                  <th>Efficiency</th>
-                  <th>Judge</th>
-                  <th>KG</th>
-                  <th>Latency</th>
-                </tr>
-              </thead>
-              <tbody>
-                {sortedTurns.map(t => {
-                  const isHovered = hoveredTurn === t.turn_number;
-                  const isExpanded = expandedTurn === t.turn_number;
-                  return (
-                    <Fragment key={t.turn_number}>
-                      <tr
-                        className={isExpanded ? 'expanded' : isHovered ? 'hovered' : ''}
-                        onMouseEnter={() => setHoveredTurn(t.turn_number)}
-                        onMouseLeave={() => setHoveredTurn(null)}
-                        onClick={() => setExpandedTurn(isExpanded ? null : t.turn_number)}
-                      >
-                        <td style={{ color: 'var(--fg-3)' }}>t{t.turn_number}</td>
-                        <td style={{ color: 'var(--fg-0)' }}>{t.system_tokens.toLocaleString()}</td>
-                        <td style={{ color: 'var(--fg-4)' }}>{t.naive_tokens.toLocaleString()}</td>
-                        <td>
-                          <span className={`eval-eff ${effClass(t.token_efficiency)}`}>
-                            {(t.token_efficiency * 100).toFixed(1)}%
-                          </span>
-                        </td>
-                        <td>
-                          {t.judge_score != null
-                            ? <span style={{ color: judgeColor(t.judge_score) }}>{(t.judge_score * 100).toFixed(0)}%</span>
-                            : <span style={{ color: 'var(--fg-4)' }}>—</span>
-                          }
-                        </td>
-                        <td>
-                          <span
-                            className={`eval-kg-dot ${t.kg_contributed ? 'eval-kg-dot--yes' : 'eval-kg-dot--no'}`}
-                            title={t.kg_contributed ? 'KG context used' : 'KG not used'}
-                          />
-                        </td>
-                        <td style={{ color: 'var(--fg-3)' }}>
-                          {t.total_latency_ms != null ? `${(t.total_latency_ms / 1000).toFixed(2)}s` : '—'}
-                        </td>
+          <>
+            <dl style={{ margin: 0, display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 16 }}>
+              {tiles.map((k, i) => (
+                <div key={k.label} className="card" style={{ gap: 4, padding: 20 }}>
+                  <dt style={{ fontSize: 14, color: 'var(--muted)', fontWeight: 500 }}>{k.label}</dt>
+                  <dd style={TILE(i)}>{k.value}</dd>
+                  <dd style={{ margin: 0, fontSize: 13, color: 'var(--faint)' }}>{k.note}</dd>
+                </div>
+              ))}
+            </dl>
+            <section className="card" aria-labelledby="turns">
+              <h2 id="turns" className="h2">Each reply</h2>
+              <div className="table-box">
+                <table className="t">
+                  <thead><tr><th scope="col">Turn</th><th scope="col">Tokens used</th><th scope="col">Whole chat would use</th><th scope="col">Used graph</th><th scope="col">Score</th><th scope="col">Time</th></tr></thead>
+                  <tbody>
+                    {turns.map(t => (
+                      <tr key={t.turn_number}>
+                        <td>{t.turn_number}</td>
+                        <td>{t.system_tokens.toLocaleString('en-US')}</td>
+                        <td>{t.naive_tokens.toLocaleString('en-US')}</td>
+                        <td>{t.kg_contributed ? 'Yes' : 'No'}</td>
+                        <td>{t.judge_score == null ? '—' : t.judge_score.toFixed(1)}</td>
+                        <td>{t.total_latency_ms == null ? '—' : `${(t.total_latency_ms / 1000).toFixed(1)} s`}</td>
                       </tr>
-
-                      {isExpanded && (
-                        <tr>
-                          <td colSpan={7} style={{ padding: 0, borderBottom: '1px solid var(--line-1)' }}>
-                            <div className="erd-inner">
-                              {[
-                                { label: 'System tokens', value: t.system_tokens.toLocaleString() },
-                                { label: 'Naive buffer', value: t.naive_tokens.toLocaleString() },
-                                { label: 'Token efficiency', value: `${(t.token_efficiency * 100).toFixed(1)}%` },
-                                { label: 'Judge score', value: t.judge_score != null ? `${(t.judge_score * 100).toFixed(0)}%` : '—' },
-                                { label: 'KG cosine dist', value: t.kg_cosine_distance != null ? t.kg_cosine_distance.toFixed(4) : '—' },
-                                { label: 'Retrieval ms', value: t.retrieval_latency_ms != null ? `${t.retrieval_latency_ms}ms` : '—' },
-                                { label: 'Total latency', value: t.total_latency_ms != null ? `${t.total_latency_ms}ms` : '—' },
-                                { label: 'KG used', value: t.kg_contributed ? 'Yes' : 'No' },
-                              ].map(item => (
-                                <div className="erd-item" key={item.label}>
-                                  <div className="erd-label">{item.label}</div>
-                                  <div className="erd-value">{item.value}</div>
-                                </div>
-                              ))}
-                            </div>
-                          </td>
-                        </tr>
-                      )}
-                    </Fragment>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
-
-        {/* ── Context tier contribution ── */}
-        {budget && budgetUsed > 0 && (
-          <div className="eval-section">
-            <div className="eval-section-head">Context tier contribution</div>
-            <div style={{ padding: '14px 16px 18px' }}>
-              <div className="eval-tier-bar">
-                {segments.map(seg => {
-                  const pct = Math.round((seg.tokens / budgetUsed) * 100);
-                  return (
-                    <div
-                      key={seg.tier}
-                      className={`eval-tier-seg ${seg.tier}`}
-                      style={{ flex: pct }}
-                      title={`${seg.tier}: ${pct}% · ${seg.tokens.toLocaleString()} tokens`}
-                    >
-                      {pct >= 12 ? `${seg.tier} · ${pct}%` : ''}
-                    </div>
-                  );
-                })}
+                    ))}
+                  </tbody>
+                </table>
               </div>
-              <div className="eval-tier-meta">
-                {segments.map(seg => {
-                  const pct = Math.round((seg.tokens / budgetUsed) * 100);
-                  const color = seg.tier === 'working' ? 'var(--working)' : seg.tier === 'episodic' ? 'var(--episodic)' : 'var(--kg)';
-                  return (
-                    <div className="eval-tier-meta-item" key={seg.tier}>
-                      <span className="eval-tier-dot" style={{ background: color }} />
-                      <span style={{ color: 'var(--fg-3)', textTransform: 'capitalize' }}>{seg.tier}</span>
-                      <span>{pct}% · {seg.tokens.toLocaleString()} tok</span>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* ── Retrieval Quality Eval ── */}
-        <div className="eval-section" style={{ marginTop: 24 }}>
-          <div className="eval-section-head">
-            <span>Retrieval Quality</span>
-            <span style={{ fontWeight: 400, color: 'var(--fg-4)', textTransform: 'none', letterSpacing: 0 }}>
-              RAGAS-inspired · context relevance · faithfulness · answer relevance
-            </span>
-          </div>
-
-          {retrievalSummary ? (
-            <>
-              <div className="eval-kpis" style={{ padding: '14px 16px 0' }}>
-                {[
-                  { label: 'Context relevance', value: fmtScore(retrievalSummary.avg_context_relevance), color: ragsColor(retrievalSummary.avg_context_relevance), sub: 'retrieved facts useful?' },
-                  { label: 'Faithfulness', value: fmtScore(retrievalSummary.avg_faithfulness), color: ragsColor(retrievalSummary.avg_faithfulness), sub: 'answer stays in context?' },
-                  { label: 'Answer relevance', value: fmtScore(retrievalSummary.avg_answer_relevance), color: ragsColor(retrievalSummary.avg_answer_relevance), sub: 'answer addresses query?' },
-                  { label: 'KG seed hit rate', value: retrievalSummary.kg_seed_hit_rate != null ? (retrievalSummary.kg_seed_hit_rate * 100).toFixed(0) + '%' : '—', color: ragsColor(retrievalSummary.kg_seed_hit_rate), sub: 'KG triggered / total queries' },
-                ].map(k => (
-                  <div className="eval-kpi" key={k.label}>
-                    <div className="eval-kpi-label">{k.label}</div>
-                    <div className="eval-kpi-value" style={{ color: k.color }}>{k.value}</div>
-                    <div className="eval-kpi-sub">{k.sub}</div>
-                  </div>
-                ))}
-              </div>
-
-              {retrievalTurns.length > 0 && (
-                <div style={{ padding: '14px 16px 18px' }}>
-                  <table className="eval-table">
-                    <thead>
-                      <tr>
-                        <th>#</th>
-                        <th>KG seed</th>
-                        <th>Episodes</th>
-                        <th>KG nodes</th>
-                        <th>Ctx rel</th>
-                        <th>Faithful</th>
-                        <th>Ans rel</th>
-                      </tr>
-                    </thead>
+            </section>
+            <section className="card" aria-labelledby="quality">
+              <h2 id="quality" className="h2">Answer quality</h2>
+              <p className="small">Scored by the scoring model for each question, out of 100.</p>
+              {scored.length === 0 ? (
+                <p className="lede">No scored questions yet.</p>
+              ) : (
+                <div className="table-box">
+                  <table className="t">
+                    <thead><tr><th scope="col">Turn</th><th scope="col">Found the right facts</th><th scope="col">Stuck to the facts</th><th scope="col">Answered the question</th></tr></thead>
                     <tbody>
-                      {[...retrievalTurns].sort((a, b) => a.turn_number - b.turn_number).map(t => {
-                        const isExp = expandedRetTurn === t.turn_number;
-                        return (
-                          <Fragment key={t.turn_number}>
-                            <tr
-                              className={isExp ? 'expanded' : ''}
-                              onClick={() => setExpandedRetTurn(isExp ? null : t.turn_number)}
-                            >
-                              <td style={{ color: 'var(--fg-3)' }}>t{t.turn_number}</td>
-                              <td>
-                                <span className={`eval-kg-dot ${t.kg_seed_found ? 'eval-kg-dot--yes' : 'eval-kg-dot--no'}`} />
-                              </td>
-                              <td style={{ color: 'var(--fg-3)' }}>{t.episode_count}</td>
-                              <td style={{ color: 'var(--fg-3)' }}>{t.kg_node_count}</td>
-                              <td style={{ color: ragsColor(t.context_relevance) }}>{fmtScore(t.context_relevance)}</td>
-                              <td style={{ color: ragsColor(t.faithfulness) }}>{fmtScore(t.faithfulness)}</td>
-                              <td style={{ color: ragsColor(t.answer_relevance) }}>{fmtScore(t.answer_relevance)}</td>
-                            </tr>
-                            {isExp && t.reasoning && (
-                              <tr>
-                                <td colSpan={7} style={{ padding: 0, borderBottom: '1px solid var(--line-1)' }}>
-                                  <div className="erd-inner">
-                                    <div className="erd-item" style={{ gridColumn: '1 / -1' }}>
-                                      <div className="erd-label">LLM reasoning</div>
-                                      <div className="erd-value" style={{ color: 'var(--fg-2)', fontStyle: 'italic' }}>{t.reasoning}</div>
-                                    </div>
-                                  </div>
-                                </td>
-                              </tr>
-                            )}
-                          </Fragment>
-                        );
-                      })}
+                      {scored.map(q => (
+                        <tr key={q.turn_number}><td>{q.turn_number}</td><td>{pct(q.context_relevance)}</td><td>{pct(q.faithfulness)}</td><td>{pct(q.answer_relevance)}</td></tr>
+                      ))}
                     </tbody>
                   </table>
                 </div>
               )}
-            </>
-          ) : (
-            <div className="eval-empty" style={{ padding: '24px 16px' }}>
-              <p>No retrieval evals yet — use the Question window to trigger KG queries.</p>
-            </div>
-          )}
-        </div>
-
+            </section>
+          </>
+        )}
       </div>
-    </div>
+    </main>
   );
 }

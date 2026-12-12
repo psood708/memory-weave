@@ -1,266 +1,135 @@
 'use client';
-import { useState } from 'react';
-import { Icon } from './Icon';
-import type { Edge, Entity, Episode, WorkingTurn } from '@/lib/data';
+import { useMemo, useState } from 'react';
+import { hueFor, layout, shown, toFacts, type Fact, type RawEdge, type RawEntity } from '@/lib/memory';
 
-function ForgettingCurve({ importance, hoursAgo }: { importance: number; hoursAgo: number }) {
-  const λ = 0.04;
-  const duration = Math.max(hoursAgo, 1);
-  const I0 = Math.min(importance * Math.exp(λ * duration), 1.0);
-  const N = 28;
-  const H = 32, padT = 4, padB = 3;
-  const innerH = H - padT - padB;
+const SHAPE: Record<string, string> = { person: '999px', organization: '4px', company: '4px' };
 
-  const points = Array.from({ length: N }, (_, i) => {
-    const frac = i / (N - 1);
-    const t = frac * duration;
-    const val = Math.max(0, I0 * Math.exp(-λ * t));
-    return { x: frac * 100, y: padT + (1 - val) * innerH };
-  });
+function Graph({ entities, edges, facts }: { entities: RawEntity[]; edges: RawEdge[]; facts: Fact[] }) {
+  const placed = useMemo(() => layout(entities, edges), [entities, edges]);
+  const pos = useMemo(() => new Map(placed.map(p => [p.name, p])), [placed]);
+  const [picked, setPicked] = useState<string | null>(null);
+  const sel = picked && pos.has(picked) ? picked : (pos.has('User') ? 'User' : placed[0]?.name);
+  if (!placed.length) return <p className="lede">Nothing saved yet. Tell me something in the chat and it shows up here.</p>;
 
-  const line = points.map((p, i) => `${i === 0 ? 'M' : 'L'}${p.x.toFixed(2)},${p.y.toFixed(2)}`).join(' ');
-  const last = points[points.length - 1];
-  const area = `${line} L100,${H - padB} L0,${H - padB} Z`;
+  const line = (f: Fact) => { const a = pos.get(f.source), b = pos.get(f.target); return a && b ? `M ${a.x} ${a.y} L ${b.x} ${b.y} ` : ''; };
+  const hot = (f: Fact) => f.source === sel || f.target === sel;
+  const d = (keep: (f: Fact) => boolean) => facts.filter(keep).map(line).join('');
+  const selHue = `var(--${hueFor(pos.get(sel!)?.kind ?? '')})`;
+  const selFacts = facts.filter(hot);
 
   return (
-    <svg
-      viewBox={`0 0 100 ${H}`}
-      width="100%"
-      height={H}
-      preserveAspectRatio="none"
-      className="forget-curve"
-      aria-hidden="true"
-    >
-      <path d={area} fill="rgba(245,165,36,0.10)" />
-      <path d={line} fill="none" stroke="var(--episodic)" strokeWidth="0.9" strokeLinecap="round" strokeLinejoin="round" />
-      <circle cx={last.x.toFixed(2)} cy={last.y.toFixed(2)} r="2.5" fill="var(--episodic)" />
-    </svg>
-  );
-}
-
-interface TierHeadProps {
-  swatch: 'working' | 'episodic' | 'kg';
-  label: string;
-  count: React.ReactNode;
-  open: boolean;
-  onToggle: () => void;
-  meta?: { k: string; v: string }[];
-}
-
-function TierHead({ swatch, label, count, open, onToggle, meta }: TierHeadProps) {
-  return (
-    <div>
-      <button className="tier-head" onClick={onToggle}>
-        <span className={`tier-swatch ${swatch}`} />
-        <span className="tier-label">{label}</span>
-        <span className="tier-count">{count}</span>
-        <span className="tier-chev"><Icon name="chev-down" size={12} /></span>
-      </button>
-      {meta && (
-        <div className="tier-meta">
-          {meta.map((m, i) => <span key={i}><b>{m.v}</b> {m.k}</span>)}
-        </div>
-      )}
-    </div>
-  );
-}
-
-function WorkingTier({ turns, open, onToggle }: { turns: WorkingTurn[]; open: boolean; onToggle: () => void }) {
-  return (
-    <div className={`tier ${open ? '' : 'collapsed'}`}>
-      <TierHead
-        swatch="working" label="Working Memory" count={`${turns.length} turns`}
-        open={open} onToggle={onToggle}
-        meta={turns.length > 0 ? [{ k: 'in buffer', v: String(turns.length) }] : undefined}
-      />
-      <div className="tier-body">
-        {turns.slice(-6).map((t, i) => (
-          <div className="turn-row" key={i}>
-            <span className={`turn-role ${t.role}`}>{t.role === 'user' ? 'YOU' : 'AGT'}</span>
-            <span className="turn-text">{t.text}</span>
-          </div>
-        ))}
-      </div>
-    </div>
-  );
-}
-
-interface EpisodicTierProps {
-  episodes: Episode[];
-  open: boolean;
-  onToggle: () => void;
-  onEpisode: (ep: Episode) => void;
-  hoveredEntity: string | null;
-  pruning: string | null;
-  entering: string | null;
-}
-
-function EpisodicTier({ episodes, open, onToggle, onEpisode, hoveredEntity, pruning, entering }: EpisodicTierProps) {
-  return (
-    <div className={`tier ${open ? '' : 'collapsed'}`}>
-      <TierHead
-        swatch="episodic" label="Episodic Memory" count={`${episodes.length} stored`}
-        open={open} onToggle={onToggle}
-        meta={episodes.length > 0 ? [{ k: 'episodes', v: String(episodes.length) }] : undefined}
-      />
-      <div className="tier-body">
-        {episodes.map(ep => {
-          const linked = hoveredEntity && ep.entities.some(e => e.toLowerCase() === hoveredEntity.toLowerCase());
-          const cls = ['mem-card'];
-          if (linked) cls.push('linked');
-          if (pruning === ep.id) cls.push('flash-prune');
-          if (entering === ep.id) cls.push('entering');
+    <>
+      <div className="graph" role="group" aria-label={`Memory graph: ${placed.length} names, ${facts.length} links`}>
+        <svg aria-hidden="true" viewBox="0 0 100 100" preserveAspectRatio="none">
+          <path d={d(f => !f.past && !hot(f))} style={{ stroke: 'var(--edge)', strokeWidth: 1.5 }} />
+          <path d={d(f => f.past && !hot(f))} style={{ stroke: 'var(--edge)', strokeWidth: 1.5, strokeDasharray: '5 5' }} />
+          <path d={d(f => !f.past && hot(f))} style={{ stroke: selHue, strokeWidth: 3 }} />
+          <path d={d(f => f.past && hot(f))} style={{ stroke: selHue, strokeWidth: 3, strokeDasharray: '5 5' }} />
+        </svg>
+        {placed.map(n => {
+          const on = n.name === sel, hue = `var(--${hueFor(n.kind)})`, k = n.kind.toLowerCase();
           return (
-            <div className={cls.join(' ')} key={ep.id} onClick={() => onEpisode(ep)}>
-              <div className="mc-row">
-                <span className="mc-turn">t{ep.turn}</span>
-                <span style={{ color: 'var(--fg-4)' }}>· {ep.hoursAgo}h ago</span>
-                <span className="mc-score">
-                  <b>{ep.importance.toFixed(2)}</b>
-                  <span style={{ color: 'var(--fg-4)', marginLeft: 4 }}>imp</span>
-                </span>
-              </div>
-              <div className="mc-text">{ep.text}</div>
-              <ForgettingCurve importance={ep.importance} hoursAgo={ep.hoursAgo} />
-              <div className="mc-row" style={{ marginTop: 1 }}>
-                <span style={{ color: 'var(--fg-4)' }}>strength</span>
-                <span style={{ color: 'var(--fg-3)' }}>{Math.round(ep.importance * 100)}%</span>
-                <span className="mc-score" style={{ color: 'var(--fg-4)' }}>{ep.entities.length} entities</span>
-              </div>
-            </div>
+            <button
+              key={n.name} className="node" aria-pressed={on}
+              aria-label={`${shown(n.name)}, ${k}, ${n.links} ${n.links === 1 ? 'link' : 'links'}`}
+              onClick={() => setPicked(n.name)}
+              style={{
+                left: `${n.x}%`, top: `${n.y}%`, borderRadius: SHAPE[k] ?? '12px', borderColor: hue,
+                borderStyle: k === 'tool' || k === 'technology' ? 'dashed' : 'solid',
+                ...(on ? { background: hue, color: 'var(--accent-ink)' } : {}),
+              }}
+            >
+              <b>{shown(n.name)}</b>
+              <small style={on ? undefined : { color: hue }}>{n.kind}</small>
+            </button>
           );
         })}
       </div>
-    </div>
+      <p className="small">Solid line: current · dashed line: past. Pick a name to see what I know about it.</p>
+      <section aria-live="polite" style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+        <h3 style={{ margin: 0, fontSize: 16 }}>What I know about {shown(sel!)}</h3>
+        <ul style={{ margin: 0, paddingLeft: 20, fontSize: 14, display: 'flex', flexDirection: 'column', gap: 4 }}>
+          {selFacts.map(f => <li key={f.key}>{f.text}{f.past && <span style={{ color: 'var(--faint)' }}> · past</span>}</li>)}
+        </ul>
+      </section>
+    </>
   );
 }
 
-interface KGTierProps {
-  entities: Entity[];
-  edges: Edge[];
-  open: boolean;
-  onToggle: () => void;
-  onEntity: (en: Entity) => void;
-  onEntityHover: (name: string | null) => void;
-}
+function FactList({ facts, onForget }: { facts: Fact[]; onForget: (f: Fact) => Promise<void> }) {
+  const [query, setQuery] = useState('');
+  const [filter, setFilter] = useState<'all' | 'now' | 'past'>('all');
+  const [confirm, setConfirm] = useState<string | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [note, setNote] = useState('');
+  const rows = facts.filter(f => (filter === 'all' || (filter === 'past') === f.past) && f.text.toLowerCase().includes(query.toLowerCase()));
 
-function KGTier({ entities, edges, open, onToggle, onEntity, onEntityHover }: KGTierProps) {
-  const avgW = edges.length > 0
-    ? (edges.reduce((s, e) => s + e.w, 0) / edges.length).toFixed(2)
-    : null;
+  const forget = async (f: Fact) => {
+    setBusy(f.key);
+    try { await onForget(f); setNote(`Forgot: ${f.text}`); }
+    catch { setNote(`Could not forget "${f.text}". Try again.`); }
+    finally { setBusy(null); setConfirm(null); }
+  };
+
   return (
-    <div className={`tier ${open ? '' : 'collapsed'}`}>
-      <TierHead
-        swatch="kg" label="Knowledge Graph" count={`${entities.length} nodes`}
-        open={open} onToggle={onToggle}
-        meta={entities.length > 0
-          ? [{ k: 'edges', v: String(edges.length) }, ...(avgW ? [{ k: 'avg w', v: avgW }] : [])]
-          : undefined}
-      />
-      <div className="tier-body">
-        {[...entities].sort((a, b) => b.weight - a.weight).map(en => (
-          <div
-            className="entity-row" key={en.id}
-            onClick={() => onEntity(en)}
-            onMouseEnter={() => onEntityHover(en.name)}
-            onMouseLeave={() => onEntityHover(null)}
-          >
-            <span className={`entity-dot ${en.type}`} />
-            <span className="entity-name">{en.name}<span className="deg">·{en.degree}</span></span>
-            <span className="entity-w">{en.weight.toFixed(2)}</span>
-          </div>
+    <>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+        <label htmlFor="q" className="lbl">Search facts</label>
+        <input id="q" type="search" className="field" value={query} onChange={e => setQuery(e.target.value)} placeholder="A name, a project, a place…" />
+      </div>
+      <div role="group" aria-label="Show facts" style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+        {([['all', 'All'], ['now', 'Current'], ['past', 'Past']] as const).map(([id, label]) => (
+          <button key={id} className="btn pick" aria-pressed={filter === id} onClick={() => setFilter(id)}>{label}</button>
         ))}
       </div>
-    </div>
+      <p aria-live="polite" className="small">{note}</p>
+      <div className="table-box">
+        <table className="t">
+          <thead><tr><th scope="col" style={{ width: '58%' }}>Fact</th><th scope="col" style={{ width: '16%' }}>Status</th><th scope="col" style={{ width: '26%' }}>Action</th></tr></thead>
+          <tbody>
+            {rows.map(f => (
+              <tr key={f.key}>
+                <td style={f.past ? { color: 'var(--muted)' } : { fontWeight: 500 }}>{f.text}</td>
+                <td><span className={`chip ${f.past ? 'chip-wait' : 'chip-ok'}`}>{f.past ? 'Past' : 'Current'}</span></td>
+                <td>
+                  {confirm === f.key ? (
+                    <span style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+                      <button className="link" style={{ color: 'var(--danger)' }} disabled={busy === f.key} onClick={() => forget(f)} aria-label={`Yes, forget: ${f.text}`}>Forget</button>
+                      <button className="link" onClick={() => setConfirm(null)}>Keep</button>
+                    </span>
+                  ) : (
+                    <button className="link" aria-label={`Forget: ${f.text}`} onClick={() => setConfirm(f.key)}>Forget…</button>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <p className="small">{rows.length} of {facts.length} facts shown{facts.length ? '' : '. Nothing saved yet.'}</p>
+    </>
   );
 }
 
-export interface MemoryPanelProps {
-  turns: WorkingTurn[];
-  episodes: Episode[];
-  entities: Entity[];
-  edges: Edge[];
-  hoveredEntity: string | null;
-  pruning: string | null;
-  entering: string | null;
-  onEpisode: (ep: Episode) => void;
-  onEntity: (en: Entity) => void;
-  onEntityHover: (name: string | null) => void;
-  query?: string;
-  onQueryChange?: (q: string) => void;
-  onCollapse?: () => void;
-  onReload?: () => void;
-}
-
-export default function MemoryPanel(props: MemoryPanelProps) {
-  const [open, setOpen] = useState({ working: true, episodic: true, kg: true });
-  const toggle = (k: keyof typeof open) => setOpen(o => ({ ...o, [k]: !o[k] }));
-  const q = (props.query || '').trim().toLowerCase();
-  const filteredEdges = q
-    ? props.edges.filter(e => props.entities.find(en => en.id === e.s || en.id === e.t))
-    : props.edges;
-
-  const matches = (s: string) => !q || s.toLowerCase().includes(q);
-  const filteredEpisodes = q
-    ? props.episodes.filter(ep => matches(ep.text) || ep.entities.some(e => matches(e)))
-    : props.episodes;
-  const filteredEntities = q
-    ? props.entities.filter(e => matches(e.name))
-    : props.entities;
-  const filteredTurns = q
-    ? props.turns.filter(t => matches(t.text))
-    : props.turns;
-
+export default function MemoryPanel({
+  entities, edges, onForget,
+}: {
+  entities: RawEntity[];
+  edges: RawEdge[];
+  onForget: (f: Fact) => Promise<void>;
+}) {
+  const [view, setView] = useState<'graph' | 'facts'>('graph');
+  const facts = useMemo(() => toFacts(entities, edges), [entities, edges]);
   return (
-    <div className="panel left">
-      <div className="panel-head">
-        <span className="panel-title">Memory State</span>
-        <div className="panel-actions">
-          <button className="icon-btn" data-tooltip="Reload from disk" onClick={props.onReload}><Icon name="refresh" size={13} /></button>
-          <button className="icon-btn" data-tooltip="History"><Icon name="history" size={13} /></button>
-          {props.onCollapse && (
-            <button className="icon-btn" data-tooltip="Hide panel" onClick={props.onCollapse}>
-              <Icon name="panel-left" size={13} />
-            </button>
-          )}
-        </div>
+    <aside id="memory" className="memory" aria-label="Saved memory">
+      <h2 className="h2">What I remember</h2>
+      <div role="group" aria-label="View" style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+        <button className="btn pick" aria-pressed={view === 'graph'} onClick={() => setView('graph')}>Graph</button>
+        <button className="btn pick" aria-pressed={view === 'facts'} onClick={() => setView('facts')}>Facts</button>
       </div>
-      <div className="mem-search">
-        <Icon name="search" size={12} className="ic" />
-        <input
-          value={props.query || ''}
-          onChange={(e) => props.onQueryChange?.(e.target.value)}
-          placeholder="Search memories, people, decisions…"
-        />
-        {q && (
-          <button className="mem-search-clear" onClick={() => props.onQueryChange?.('')}>
-            <Icon name="close" size={11} />
-          </button>
-        )}
-      </div>
-      <div className="tiers">
-        <WorkingTier turns={filteredTurns} open={open.working} onToggle={() => toggle('working')} />
-        <EpisodicTier
-          episodes={filteredEpisodes}
-          open={open.episodic}
-          onToggle={() => toggle('episodic')}
-          onEpisode={props.onEpisode}
-          hoveredEntity={props.hoveredEntity}
-          pruning={props.pruning}
-          entering={props.entering}
-        />
-        <KGTier
-          entities={filteredEntities}
-          edges={filteredEdges}
-          open={open.kg}
-          onToggle={() => toggle('kg')}
-          onEntity={props.onEntity}
-          onEntityHover={props.onEntityHover}
-        />
-        {q && filteredEpisodes.length === 0 && filteredEntities.length === 0 && filteredTurns.length === 0 && (
-          <div className="mem-empty">No matches for "{q}"</div>
-        )}
-      </div>
-    </div>
+      {view === 'graph'
+        ? <Graph entities={entities} edges={edges} facts={facts} />
+        : <FactList facts={facts} onForget={onForget} />}
+    </aside>
   );
 }

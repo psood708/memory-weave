@@ -1,434 +1,126 @@
 'use client';
-import * as React from 'react';
 import { useEffect, useRef, useState } from 'react';
 import BotMarkdown from './BotMarkdown';
-import { Icon } from './Icon';
-import Settings from './Settings';
-import type {
-  AgentStep, Budget, ChatMessage, ContextSnapshot, MessageMeta, RichSegment,
-} from '@/lib/data';
-import type { MemoryState, Provider } from '@/lib/api';
-import type { ToastItem } from './Toasts';
+import type { Fact } from '@/lib/memory';
 
-/* ------------------------------------------------------------------ */
-/* Inline thinking trace — replaces the always-visible top stepper.    */
-/* Lives inside the bot message while streaming, collapses afterward.  */
-/* ------------------------------------------------------------------ */
+export type Mode = 'memory' | 'question';
 
-function InlineTrace({
-  steps, activeIdx, done,
-}: { steps: AgentStep[]; activeIdx: number; done: boolean }) {
-  const [open, setOpen] = useState(true);
-
-  // Auto-collapse once streaming completes; user can re-open with "show steps".
-  useEffect(() => {
-    if (done) setOpen(false);
-  }, [done]);
-
-  if (done && !open) {
-    return (
-      <button className="trace trace-collapsed" onClick={() => setOpen(true)}>
-        <span className="trace-check">
-          <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-            <polyline points="20 6 9 17 4 12" />
-          </svg>
-        </span>
-        <span className="trace-summary">Drew on 3 memories and 2 graph connections</span>
-        <span className="trace-show">show steps</span>
-      </button>
-    );
-  }
-
-  return (
-    <div className={`trace trace-open ${done ? 'trace-done' : ''}`}>
-      <div className="trace-rail">
-        {steps.map((s, i) => {
-          const status = i < activeIdx ? 'done' : i === activeIdx ? 'active' : 'idle';
-          return (
-            <div className={`trace-row ${status}`} key={s.id}>
-              <span className="trace-dot" />
-              <span className="trace-row-label">{s.label}</span>
-              <span className="trace-row-sub">{s.sub}</span>
-            </div>
-          );
-        })}
-      </div>
-      {done && (
-        <button className="trace-hide" onClick={() => setOpen(false)}>hide steps</button>
-      )}
-    </div>
-  );
+export interface Msg {
+  id: number;
+  role: 'user' | 'bot';
+  text: string;
+  mode?: Mode;
+  streaming?: boolean;
+  error?: boolean;
+  saved?: Fact[];        // set once the memory write finished (statements only)
+  saveFailed?: boolean;  // the stream ended without the write finishing
+  undone?: boolean;
+  sources?: string[];    // what a question's answer drew on
 }
-
-/* ------------------------------------------------------------------ */
-
-
-/* ------------------------------------------------------------------ */
-/* "Why this answer" — replaces the dense metadata strip.              */
-/* Plain language by default; full context revealed only on expand.    */
-/* ------------------------------------------------------------------ */
-
-function WhyStrip({
-  meta, expanded, onToggle,
-}: { meta: MessageMeta; expanded: boolean; onToggle: () => void }) {
-  return (
-    <button className="why-strip" onClick={onToggle} aria-expanded={expanded}>
-      <span className="why-dot" />
-      <span className="why-label">
-        Drew on <b>{meta.episodes}</b> {meta.episodes === 1 ? 'memory' : 'memories'}
-        {meta.hops > 0 && <> and <b>{meta.hops}</b> graph {meta.hops === 1 ? 'connection' : 'connections'}</>}
-        <span className="why-sep">·</span>
-        <span className="why-time">{meta.latency}s</span>
-      </span>
-      <span className="why-toggle">
-        {expanded ? 'Hide' : 'Why?'}
-        <Icon name={expanded ? 'chev-down' : 'chev-right'} size={11} />
-      </span>
-    </button>
-  );
-}
-
-function ContextDrawer({
-  ctx, meta, onEpisode, onEntity,
-}: {
-  ctx: ContextSnapshot; meta: MessageMeta;
-  onEpisode: (id: string) => void; onEntity: (name: string) => void;
-}) {
-  return (
-    <div className="ctx">
-      <div className="ctx-col">
-        <h4><span className="dot ep" /> Memories used</h4>
-        {ctx.episodes.map(e => (
-          <div key={e.id} className="ctx-item" onClick={() => onEpisode(e.id)}>
-            <span className="sc">{e.score.toFixed(2)}</span>
-            <span>{e.text}</span>
-          </div>
-        ))}
-      </div>
-      <div className="ctx-col">
-        <h4><span className="dot kg" /> From the graph</h4>
-        {ctx.nodes.map((n, i) => (
-          <div key={i} className="ctx-item" onClick={() => onEntity(n.name)}>
-            <span className="sc kg">{n.score.toFixed(2)}</span>
-            <span>{n.name}</span>
-          </div>
-        ))}
-        <div className="ctx-tech">
-          <span>merge score <b>{ctx.merge.toFixed(2)}</b></span>
-          <span>·</span>
-          <span><b>{meta.tokens}</b> tokens</span>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-/* ------------------------------------------------------------------ */
-
-interface MessageProps {
-  m: ChatMessage;
-  expanded: boolean;
-  onToggleCtx: () => void;
-  streamedChars: number | null;
-  agentSteps: AgentStep[];
-  agentActive: number;
-  onEpisode: (id: string) => void;
-  onEntity: (name: string) => void;
-}
-
-function MessageInner({
-  m, expanded, onToggleCtx, streamedChars, agentSteps, agentActive, onEpisode, onEntity,
-}: MessageProps) {
-  if (m.role === 'user') {
-    return (
-      <div className="msg user">
-        <div className="msg-meta">
-          <span>You</span><span>·</span><span>{m.ts}</span>
-        </div>
-        <div className="msg-body">{m.text as string}</div>
-      </div>
-    );
-  }
-
-  const isStreaming = !!m.streaming;
-  const rawText = typeof m.text === 'string' ? m.text : (m.text as RichSegment[]).map(c => typeof c === 'string' ? c : c.value).join('');
-  const body: React.ReactNode = isStreaming
-    ? <><BotMarkdown text={rawText} /><span className="cursor" /></>
-    : <BotMarkdown text={rawText} />;
-
-  return (
-    <div className="msg bot">
-      <div className="msg-meta">
-        <span style={{ color: 'var(--kg)', fontWeight: 600 }}>MemoryWeave</span>
-        <span>·</span><span>{m.ts}</span>
-      </div>
-      {isStreaming && (
-        <InlineTrace steps={agentSteps} activeIdx={agentActive} done={false} />
-      )}
-      <div className="msg-body">{body}</div>
-      {!isStreaming && m.meta && (
-        <>
-          <WhyStrip meta={m.meta} expanded={expanded} onToggle={onToggleCtx} />
-          {expanded && m.context && <ContextDrawer ctx={m.context} meta={m.meta} onEpisode={onEpisode} onEntity={onEntity} />}
-        </>
-      )}
-    </div>
-  );
-}
-
-// Non-streaming messages don't re-render on every token — only their own props changing triggers a re-render.
-const Message = React.memo(MessageInner, (prev, next) => {
-  if (prev.m.streaming || next.m.streaming) return false;
-  return prev.m === next.m && prev.expanded === next.expanded;
-});
-
-/* ------------------------------------------------------------------ */
-/* Composer — quiet by default, full token breakdown one click away    */
-/* ------------------------------------------------------------------ */
-
-function BudgetDetail({ budget, onClose }: { budget: Budget; onClose: () => void }) {
-  const seg = (tier: 'working' | 'episodic' | 'kg') => {
-    const s = budget.segments.find(x => x.tier === tier);
-    return s ? (s.tokens / budget.total) * 100 : 0;
-  };
-  return (
-    <div className="budget-pop">
-      <div className="budget-pop-head">
-        <span>Context window</span>
-        <button className="icon-btn" onClick={onClose}><Icon name="close" size={12} /></button>
-      </div>
-      <div className="budget-track" style={{ marginTop: 0 }}>
-        <div className="budget-seg working"  style={{ width: `${seg('working')}%` }} />
-        <div className="budget-seg episodic" style={{ width: `${seg('episodic')}%` }} />
-        <div className="budget-seg kg"       style={{ width: `${seg('kg')}%` }} />
-      </div>
-      <div className="budget-legend">
-        {budget.segments.map(s => (
-          <div key={s.tier} className="budget-legend-row">
-            <span className={`tier-swatch ${s.tier}`} />
-            <span className="bl-label">{s.tier === 'kg' ? 'graph' : s.tier} memory</span>
-            <span className="bl-val">{s.tokens}</span>
-          </div>
-        ))}
-        <div className="budget-legend-row total">
-          <span />
-          <span className="bl-label">used / available</span>
-          <span className="bl-val"><b>{budget.used}</b> / {budget.total}</span>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-type ComposerMode = 'memory' | 'question';
 
 // only wh-words: "Did some work on Atlas." is a statement, and a statement read as a question is never saved
 const QUESTION_RE = /^(what|who|when|where|why|how|which|whose|whom)\b/i;
+export const isQuestion = (t: string) => t.trim().endsWith('?') || QUESTION_RE.test(t.trim());
 
-function isQuestion(text: string): boolean {
-  const t = text.trim();
-  return t.endsWith('?') || QUESTION_RE.test(t);
-}
-
-function Composer({
-  budget, onSend, sessionId, provider, onToast,
-}: {
-  budget: Budget;
-  onSend?: (text: string, mode: ComposerMode) => void;
-  sessionId: string;
-  provider: Provider;
-  onToast?: (t: Omit<ToastItem, 'id'>) => void;
-}) {
-  const [showBudget, setShowBudget] = useState(false);
-  const [text, setText] = useState('');
-  // the mode follows what was typed: questions are answered, everything else is saved
-  const mode: ComposerMode = isQuestion(text) ? 'question' : 'memory';
-  const [uploading, setUploading] = useState(false);
-  const taRef = useRef<HTMLTextAreaElement | null>(null);
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
-
-  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    e.target.value = '';
-    setUploading(true);
-    try {
-      const apiUrl = '/proxy';
-      const form = new FormData();
-      form.append('file', file);
-      form.append('session_id', sessionId);
-      form.append('provider', provider);
-      const res = await fetch(`${apiUrl}/api/files/upload`, { method: 'POST', credentials: 'include', body: form });
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({ detail: res.statusText }));
-        onToast?.({ tier: 'episodic', text: `Upload failed: ${err.detail ?? res.statusText}` });
-        return;
-      }
-      const data = await res.json();
-      onToast?.({ tier: 'episodic', text: `✦ ${file.name} indexed · ${data.chunk_count} chunks · ${data.kg_nodes} nodes` });
-    } catch {
-      onToast?.({ tier: 'episodic', text: 'Upload failed — network error' });
-    } finally {
-      setUploading(false);
-    }
-  };
-  const pct = Math.round((budget.used / budget.total) * 100);
-
-  const autosize = (el: HTMLTextAreaElement | null) => {
-    if (!el) return;
-    el.style.height = 'auto';
-    el.style.height = Math.min(120, el.scrollHeight) + 'px';
-  };
-
-  const submit = () => {
-    const t = text.trim();
-    if (!t || !onSend) return;
-
-    onSend(t, mode);
-    setText('');
-    if (taRef.current) {
-      taRef.current.style.height = 'auto';
-      taRef.current.focus();
-    }
-  };
-
-  const onKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key === 'Enter' && !e.shiftKey) {
-      e.preventDefault();
-      submit();
-    }
-  };
-
-  const placeholder = 'Tell me something to remember, or ask a question…';
-
+function Reply({ m, onUndo }: { m: Msg; onUndo: (m: Msg) => void }) {
+  const [how, setHow] = useState(false);
+  const busy = m.streaming && !m.text;
   return (
-    <div className="composer-wrap">
-      <div className="composer-inner">
-        <div className="mode-toggle-row" aria-live="polite">
-          <span className={`mode-btn mode-btn--active mode-btn--${mode}`}>
-            {mode === 'memory' ? 'Memory' : 'Question'}
-          </span>
-          <span className="mode-desc">
-            {mode === 'memory' ? 'Will be saved to memory' : 'Answers without saving'}
-          </span>
-        </div>
-        <div className={`composer composer--${mode}`}>
-          <textarea
-            ref={taRef}
-            rows={1}
-            value={text}
-            onChange={(e) => { setText(e.target.value); autosize(e.target); }}
-            onKeyDown={onKeyDown}
-            placeholder={placeholder}
-          />
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept=".pdf,.txt,.md,.py,.js,.ts,.json,.yaml,.yml,.toml"
-            style={{ display: 'none' }}
-            onChange={handleFileChange}
-          />
-          <div className="composer-tools">
-            <button
-              className={`icon-btn${uploading ? ' icon-btn--loading' : ''}`}
-              data-tooltip={uploading ? 'Uploading…' : 'Attach file'}
-              onClick={() => !uploading && fileInputRef.current?.click()}
-              disabled={uploading}
-            >
-              <Icon name="clip" size={14} />
-            </button>
-            <div className="budget-pill-wrap">
-              <button className={`budget-pill ${showBudget ? 'open' : ''}`} onClick={() => setShowBudget(o => !o)} data-tooltip="Context budget">
-                <span className="bp-dot" />
-                <span>{pct}%</span>
-              </button>
-              {showBudget && <BudgetDetail budget={budget} onClose={() => setShowBudget(false)} />}
-            </div>
+    <div className="bubble" aria-busy={m.streaming || undefined}>
+      <p className="who">MemoryWeave</p>
+      {busy ? <p style={{ margin: 0, color: 'var(--faint)' }}>Thinking…</p>
+        : m.error ? <p className="err">{m.text}</p>
+        : <div className={m.streaming ? 'cursor' : undefined}><BotMarkdown text={m.text} /></div>}
+      {m.mode === 'memory' && !m.streaming && !m.error && (
+        m.saved === undefined ? (m.saveFailed
+          ? <p className="err" style={{ marginTop: 8 }}>Could not save this. Send it again to retry.</p>
+          : <p className="small" style={{ marginTop: 8 }}>Saving…</p>)
+        : m.saved.length === 0 ? <p className="small" style={{ marginTop: 8 }}>Nothing new to save.</p>
+        : (
+          <div className="receipt">
+            <b>{m.undone ? 'Not saved.' : `Saved ${m.saved.length} ${m.saved.length === 1 ? 'fact' : 'facts'}:`}</b>
+            <span style={m.undone ? { textDecoration: 'line-through' } : undefined}>{m.saved.map(f => f.text).join(' · ')}</span>
+            {!m.undone && <button className="link" style={{ marginLeft: 'auto' }} onClick={() => onUndo(m)}>Undo</button>}
           </div>
-          <button className="composer-send" onClick={submit} disabled={!text.trim()}>
-            Send <span className="kbd">↵</span>
-          </button>
+        )
+      )}
+      {m.mode === 'question' && !m.streaming && !m.error && (
+        <div style={{ marginTop: 4, display: 'flex', flexDirection: 'column' }}>
+          {!!m.sources?.length && (
+            <>
+              <button className="link" style={{ alignSelf: 'flex-start' }} aria-expanded={how} onClick={() => setHow(!how)}>
+                {how ? 'Hide how I know' : 'Show how I know'}
+              </button>
+              {how && <ol className="how">{m.sources.map((s, i) => <li key={i}>{s}</li>)}</ol>}
+            </>
+          )}
+          <p className="small" style={{ marginTop: 6 }}>
+            {m.sources?.length ? 'Answered from saved facts' : 'Nothing saved matched this question'} · nothing new saved
+          </p>
         </div>
-      </div>
+      )}
     </div>
   );
 }
 
-/* ------------------------------------------------------------------ */
-
-export interface ConversationProps {
-  conv: ChatMessage[];
-  agentSteps: AgentStep[];
-  agentActive: number;
-  streamedChars: number;
-  expandedCtx: Record<number, boolean>;
-  onToggleCtx: (i: number) => void;
-  onEpisode: (id: string) => void;
-  onEntity: (name: string) => void;
-  onSend?: (text: string, mode: ComposerMode) => void;
-  onConvClear: () => void;
-  budget: Budget;
-  sessionId: string;
-  provider: Provider;
-  memoryState: MemoryState | null;
-  onMemoryUpdate: (s: MemoryState) => void;
-  onToast?: (t: Omit<ToastItem, 'id'>) => void;
-}
-
 export default function Conversation({
-  conv, agentSteps, agentActive, streamedChars, expandedCtx,
-  onToggleCtx, onEpisode, onEntity, onSend, onConvClear, budget,
-  sessionId, provider, memoryState, onMemoryUpdate, onToast,
-}: ConversationProps) {
-  const scrollRef = useRef<HTMLDivElement | null>(null);
-  const [showSettings, setShowSettings] = useState(false);
+  msgs, onSend, onUndo, sending,
+}: {
+  msgs: Msg[];
+  onSend: (text: string, mode: Mode) => void;
+  onUndo: (m: Msg) => void;
+  sending: boolean;
+}) {
+  const [text, setText] = useState('');
+  const endRef = useRef<HTMLDivElement>(null);
+  const q = isQuestion(text);
+  const last = msgs[msgs.length - 1];
+  useEffect(() => { endRef.current?.scrollIntoView({ block: 'end' }); }, [msgs.length, last?.text]);
 
-  useEffect(() => {
-    if (scrollRef.current) {
-      scrollRef.current.scrollTo({ top: scrollRef.current.scrollHeight, behavior: 'instant' });
-    }
-  }, [streamedChars]);
+  const send = () => {
+    const t = text.trim();
+    if (!t || sending) return;
+    onSend(t, q ? 'question' : 'memory');
+    setText('');
+  };
 
   return (
-    <div className="panel center" style={{ minWidth: 0 }}>
-      <div className="conv-head">
-        <div className="conv-title">
-          <h1>Conversation</h1>
-          <span className="meta">session · {conv.length} turns</span>
-        </div>
-        <div className="conv-actions">
-          <button className="icon-btn" data-tooltip="Settings" onClick={() => setShowSettings(true)}>
-            <Icon name="cog" size={14} />
-          </button>
-        </div>
-      </div>
-      {showSettings && (
-        <Settings
-          sessionId={sessionId}
-          provider={provider}
-          memoryState={memoryState}
-          onMemoryUpdate={onMemoryUpdate}
-          onConvClear={onConvClear}
-          onClose={() => setShowSettings(false)}
-        />
-      )}
-      <div className="conv-scroll" ref={scrollRef}>
-        <div className="conv">
-          {conv.map((m, i) => (
-            <Message
-              key={i} m={m}
-              expanded={!!expandedCtx[i]}
-              onToggleCtx={() => onToggleCtx(i)}
-              streamedChars={m.streaming ? streamedChars : null}
-              agentSteps={agentSteps}
-              agentActive={agentActive}
-              onEpisode={onEpisode}
-              onEntity={onEntity}
+    <main className="chat-main">
+      <div className="chat-col">
+        <h1 className="h1">Your memory, in conversation</h1>
+        {msgs.length === 0 ? (
+          <p className="empty-chat">
+            Tell me something to remember, like <q>My manager is Priya.</q> Later, ask <q>Who is my manager?</q> and I answer from what you saved.
+          </p>
+        ) : (
+          <ol className="msgs" aria-label="Conversation" aria-live="polite">
+            {msgs.map(m => (
+              <li key={m.id} className={`msg${m.role === 'user' ? ' me' : ''}`}>
+                {m.role === 'user'
+                  ? <div className="bubble"><p className="who">You</p><p style={{ margin: 0, whiteSpace: 'pre-wrap' }}>{m.text}</p></div>
+                  : <Reply m={m} onUndo={onUndo} />}
+              </li>
+            ))}
+          </ol>
+        )}
+        <div ref={endRef} />
+        <form id="composer" className="composer" onSubmit={e => { e.preventDefault(); send(); }}>
+          <label htmlFor="msg" className="lbl">Message</label>
+          <div style={{ display: 'flex', gap: 8, alignItems: 'flex-end', flexWrap: 'wrap' }}>
+            <textarea
+              id="msg" rows={2} value={text} aria-describedby="modehint"
+              placeholder="Tell me something to remember, or ask a question"
+              onChange={e => setText(e.target.value)}
+              onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(); } }}
             />
-          ))}
-        </div>
+            <button type="submit" className="btn btn-primary" style={{ minWidth: 96 }} disabled={sending || !text.trim()}>Send</button>
+          </div>
+          <p id="modehint" aria-live="polite" style={{ margin: 0, display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, fontSize: 14, color: 'var(--body)' }}>
+            <span className={`chip ${q ? 'chip-wait' : 'chip-ok'}`}>{q ? 'Question' : 'Memory'}</span>
+            {q ? 'I will answer from memory and save nothing.' : 'I will save what you tell me. You can undo it.'}
+          </p>
+        </form>
       </div>
-      <Composer budget={budget} onSend={onSend} sessionId={sessionId} provider={provider} onToast={onToast} />
-    </div>
+    </main>
   );
 }

@@ -11,9 +11,10 @@ export interface MemoryState {
   }[];
   entities: {
     id: string; name: string; type: 'person' | 'concept' | 'event';
-    degree: number; weight: number;
+    kind?: string;  // real node type: Person, Organization, Project…
+    degree: number; weight: number; description?: string;
   }[];
-  edges: { s: string; t: string; rel: string; w: number }[];
+  edges: { s: string; t: string; rel: string; w: number; active?: boolean }[];
   budget: {
     total: number; used: number;
     segments: { tier: 'working' | 'episodic' | 'kg'; tokens: number }[];
@@ -47,6 +48,17 @@ export async function clearMemory(
   return res.json();
 }
 
+// Deletes one saved fact; source and target are node names as /api/memory gives them.
+export async function forgetFact(sessionId: string, provider: string, source: string, target: string): Promise<void> {
+  const res = await fetch(`${BASE}/api/memory/forget`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ session_id: sessionId, provider, source, target }),
+    credentials: 'include',
+  });
+  if (!res.ok && res.status !== 404) throw new Error('Forget failed');  // 404: already gone, which is what was asked
+}
+
 export function streamChat(
   sessionId: string,
   message: string,
@@ -58,6 +70,7 @@ export function streamChat(
     onDone: (meta: { episodes: number; hops: number; tokens: number; latency: number }, context: any) => void;
     onMemoryUpdated: () => void;
     onError: (err: Error) => void;
+    onClose?: () => void;  // the stream ended, with or without errors
   }
 ): () => void {
   const controller = new AbortController();
@@ -111,6 +124,8 @@ export function streamChat(
       }
     } catch (err: any) {
       if (err.name !== 'AbortError') callbacks.onError(err);
+    } finally {
+      callbacks.onClose?.();
     }
   })();
 

@@ -1,10 +1,11 @@
 import type { Metadata } from "next";
 import "./globals.css";
 import SessionProvider from "@/components/SessionProvider";
+import { THEME_SCRIPT } from "@/lib/theme";
 
 export const metadata: Metadata = {
-  title: "MemoryWeave — Dashboard",
-  description: "A long-running conversational agent with three-tier biologically-inspired memory.",
+  title: "MemoryWeave",
+  description: "A chat that remembers what you tell it, and shows where each answer came from.",
   icons: {
     icon: '/icon.svg',
     shortcut: '/icon.svg',
@@ -14,12 +15,14 @@ export const metadata: Metadata = {
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en">
+    // the theme script sets data-theme before React hydrates
+    <html lang="en" suppressHydrationWarning>
       <head>
+        <script dangerouslySetInnerHTML={{ __html: THEME_SCRIPT }} />
         <link rel="preconnect" href="https://fonts.googleapis.com" />
         <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="" />
         <link
-          href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Instrument+Serif&display=swap"
+          href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600&display=swap"
           rel="stylesheet"
         />
         {process.env.NEXT_PUBLIC_PLAUSIBLE_DOMAIN && (
