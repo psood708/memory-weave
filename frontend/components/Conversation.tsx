@@ -222,7 +222,8 @@ function BudgetDetail({ budget, onClose }: { budget: Budget; onClose: () => void
 
 type ComposerMode = 'memory' | 'question';
 
-const QUESTION_RE = /^(what|who|when|where|why|how|is|are|can|does|do|did|will|would|could|should|has|have|had|which|whose|whom)\b/i;
+// only wh-words: "Did some work on Atlas." is a statement, and a statement read as a question is never saved
+const QUESTION_RE = /^(what|who|when|where|why|how|which|whose|whom)\b/i;
 
 function isQuestion(text: string): boolean {
   const t = text.trim();
@@ -240,8 +241,8 @@ function Composer({
 }) {
   const [showBudget, setShowBudget] = useState(false);
   const [text, setText] = useState('');
-  const [mode, setMode] = useState<ComposerMode>('memory');
-  const [modeError, setModeError] = useState('');
+  // the mode follows what was typed: questions are answered, everything else is saved
+  const mode: ComposerMode = isQuestion(text) ? 'question' : 'memory';
   const [uploading, setUploading] = useState(false);
   const taRef = useRef<HTMLTextAreaElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -279,25 +280,10 @@ function Composer({
     el.style.height = Math.min(120, el.scrollHeight) + 'px';
   };
 
-  const switchMode = (m: ComposerMode) => {
-    setMode(m);
-    setModeError('');
-  };
-
   const submit = () => {
     const t = text.trim();
     if (!t || !onSend) return;
 
-    if (mode === 'memory' && isQuestion(t)) {
-      setModeError('This looks like a question. Switch to Question mode so it won\'t be saved to memory.');
-      return;
-    }
-    if (mode === 'question' && !isQuestion(t)) {
-      setModeError('This looks like a statement. Switch to Memory mode to save it to memory.');
-      return;
-    }
-
-    setModeError('');
     onSend(t, mode);
     setText('');
     if (taRef.current) {
@@ -313,49 +299,25 @@ function Composer({
     }
   };
 
-  const placeholder = mode === 'memory'
-    ? 'Share something to remember — people, decisions, facts…'
-    : 'Ask a question — I\'ll answer without saving to memory.';
+  const placeholder = 'Tell me something to remember, or ask a question…';
 
   return (
     <div className="composer-wrap">
       <div className="composer-inner">
-        <div className="mode-toggle-row">
-          <div className="mode-toggle">
-            <button
-              className={`mode-btn${mode === 'memory' ? ' mode-btn--active mode-btn--memory' : ''}`}
-              onClick={() => switchMode('memory')}
-            >
-              Memory
-            </button>
-            <button
-              className={`mode-btn${mode === 'question' ? ' mode-btn--active mode-btn--question' : ''}`}
-              onClick={() => switchMode('question')}
-            >
-              Question
-            </button>
-          </div>
+        <div className="mode-toggle-row" aria-live="polite">
+          <span className={`mode-btn mode-btn--active mode-btn--${mode}`}>
+            {mode === 'memory' ? 'Memory' : 'Question'}
+          </span>
           <span className="mode-desc">
-            {mode === 'memory' ? 'Saves to episodic + graph' : 'Retrieves only — no writes'}
+            {mode === 'memory' ? 'Will be saved to memory' : 'Answers without saving'}
           </span>
         </div>
-        {modeError && (
-          <div className="mode-error">
-            {modeError}
-            <button
-              className="mode-error-switch"
-              onClick={() => switchMode(mode === 'memory' ? 'question' : 'memory')}
-            >
-              Switch to {mode === 'memory' ? 'Question' : 'Memory'}
-            </button>
-          </div>
-        )}
         <div className={`composer composer--${mode}`}>
           <textarea
             ref={taRef}
             rows={1}
             value={text}
-            onChange={(e) => { setText(e.target.value); autosize(e.target); setModeError(''); }}
+            onChange={(e) => { setText(e.target.value); autosize(e.target); }}
             onKeyDown={onKeyDown}
             placeholder={placeholder}
           />

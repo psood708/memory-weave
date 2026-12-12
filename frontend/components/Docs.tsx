@@ -505,8 +505,12 @@ OLLAMA_MODEL=qwen3.5:9b`}</Block>
                 <P>Responses stream in real time via Server-Sent Events (SSE) — you see tokens appear as the LLM generates them.</P>
               </Sub>
               <Sub title="Memory mode vs Question mode">
-                <P>The mode toggle in the input bar controls whether this turn is written back to memory:</P>
-                <Row label="memory (default)">
+                <P>
+                  The mode is picked from what you type, and the label above the input bar shows it before you send.
+                  A message that ends with &quot;?&quot; or starts with what, who, when, where, why, how, which, whose or whom
+                  is a question; anything else is memory.
+                </P>
+                <Row label="memory">
                   The turn is fully processed — entities extracted, episode scored and stored, KG updated.
                   Retrieval eval metrics are recorded. Use this for conversations you want remembered.
                 </Row>
