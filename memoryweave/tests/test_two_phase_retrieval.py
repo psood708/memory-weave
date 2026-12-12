@@ -69,3 +69,39 @@ def test_empty_graph_returns_empty_context(tmp_path):
     nodes = store.traverse(["Parth"], max_hops=2)
     assert nodes == []
     assert store.format_context(nodes) == ""
+
+
+def _work_graph(tmp_path) -> KnowledgeGraphStore:
+    store = _store(tmp_path)
+    for name, type_ in [("User", "Person"), ("Brightpath", "Organization"), ("Atlas", "Project"),
+                        ("Daniel", "Person"), ("Green Tea", "Fact")]:
+        store.upsert_node(name, type_, "")
+    store.upsert_edge("User", "Brightpath", "works_at")
+    store.upsert_edge("User", "Atlas", "works_on")
+    store.upsert_edge("Daniel", "Atlas", "works_on")
+    return store
+
+
+def test_find_link_follows_links_either_way(tmp_path):
+    assert _work_graph(tmp_path).find_link("Daniel", "Brightpath") == [
+        ("Daniel", "works_on", "Atlas"), ("User", "works_on", "Atlas"), ("User", "works_at", "Brightpath")]
+
+
+def test_find_link_ignores_inactive_links(tmp_path):
+    store = _work_graph(tmp_path)
+    store._soft_supersede("User", "Brightpath", "User", "Elsewhere")
+    assert store.find_link("Daniel", "Brightpath") == []
+
+
+def test_no_link_section_without_a_path(tmp_path):
+    from memoryweave.agents.kg_agent import KGAgent
+    agent = KGAgent(store=_work_graph(tmp_path))
+    assert "Link between" not in agent.retrieve_context(["Daniel", "Green Tea"])
+
+
+def test_context_starts_with_the_link(tmp_path):
+    from memoryweave.agents.kg_agent import KGAgent
+    ctx = KGAgent(store=_work_graph(tmp_path)).retrieve_context(["Daniel", "Brightpath"])
+    assert ctx.startswith(
+        "Link between Daniel and Brightpath:\n"
+        "  (Daniel, works on, Atlas)\n  (User, works on, Atlas)\n  (User, works at, Brightpath)\n\n")

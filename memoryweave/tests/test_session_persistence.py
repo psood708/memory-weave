@@ -105,6 +105,19 @@ async def test_write_turn_redis_failure_does_not_cascade(caplog):
 
 
 @pytest.mark.asyncio
+async def test_write_extracts_only_the_users_words():
+    kg = MagicMock()
+    kg.update_graph = AsyncMock(return_value=[])
+    state = SessionState(session_id="s", provider="ollama", graph=object(),
+                         working=WorkingMemoryAgent(max_turns=10), episodic=MagicMock(), kg=kg)
+    to_thread = AsyncMock(return_value=MagicMock(importance_score=0.5))
+    with patch("memoryweave.db.redis_client.get_redis", return_value=None), \
+         patch("asyncio.to_thread", to_thread):
+        await state.write_turn_async("hello", "I don't know who Daniel is")
+    assert to_thread.await_args.args == (kg.fused_extract, "hello")
+
+
+@pytest.mark.asyncio
 async def test_get_or_create_session_redis_read_failure_does_not_crash(caplog):
     """A Redis get error during cold-start must log a warning and return an empty session."""
     from memoryweave.api.session import get_or_create_session, _sessions

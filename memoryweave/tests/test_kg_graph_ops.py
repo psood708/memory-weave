@@ -124,3 +124,16 @@ def test_format_context_includes_entities_and_relations(store):
     ctx = store.format_context(nodes)
     assert "Proj" in ctx
     assert "works on" in ctx
+
+
+def test_empty_description_keeps_the_saved_one(store):
+    store.upsert_node("Atlas", "Project", "recommendation engine")
+    store.upsert_node("Atlas", "Project", "")
+    assert store._graph.nodes["Atlas"]["description"] == "recommendation engine"
+
+
+def test_user_description_keeps_the_name_and_adds_new_facts(store):
+    store.upsert_node("User", "Person", "Alex, a data engineer")
+    store.upsert_node("User", "Person", "likes jazz")
+    store.upsert_node("User", "Person", "likes jazz")
+    assert store._graph.nodes["User"]["description"] == "Alex, a data engineer; likes jazz"

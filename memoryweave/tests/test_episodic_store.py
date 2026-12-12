@@ -89,3 +89,27 @@ def test_turn_counter_bootstraps_from_persisted_episodes(tmp_path):
 
     store2 = EpisodicStore(collection_name=coll_name, persist_dir=str(tmp_path))
     assert store2.turn_count >= 7, "turn counter must bootstrap from max stored turn_number"
+
+
+def _ep(content: str, minutes_ago: int, score: float = 0.5) -> Episode:
+    from datetime import timedelta
+    return Episode(id=EpisodicStore.new_id(), content=content, importance_score=score,
+                   timestamp=datetime.now(timezone.utc) - timedelta(minutes=minutes_ago),
+                   session_id="s", turn_number=1)
+
+
+def test_context_shows_only_user_words_newest_first(store):
+    from memoryweave.agents.episodic_memory import EpisodicMemoryAgent
+    agent = EpisodicMemoryAgent(session_id="s", store=store)
+    out = agent.format_for_context([
+        _ep("User: I left Orbit\nAssistant: I don't know Daniel", minutes_ago=10, score=0.9),
+        _ep("User: Atlas moved to March 10\nAssistant: Got it.", minutes_ago=1, score=0.4),
+    ])
+    assert out == "Most recent first:\n- Atlas moved to March 10\n- I left Orbit"
+
+
+def test_document_chunk_is_shown_whole(store):
+    from memoryweave.agents.episodic_memory import EpisodicMemoryAgent
+    agent = EpisodicMemoryAgent(session_id="s", store=store)
+    assert agent.format_for_context([_ep("Meeting notes\nAssistant: Bob", 1)]) == \
+        "Most recent first:\n- Meeting notes\nAssistant: Bob"

@@ -1,6 +1,7 @@
 import NextAuth from "next-auth";
 import Google from "next-auth/providers/google";
 import GitHub from "next-auth/providers/github";
+import { authConfig } from "@/auth.config";
 import { JWT } from "next-auth/jwt";
 import { SignJWT, jwtVerify } from "jose";
 
@@ -14,6 +15,7 @@ function secretKey(secret: string | Uint8Array) {
 const isProd = (process.env.NEXTAUTH_URL ?? "").startsWith("https");
 
 export const { auth, handlers, signIn, signOut } = NextAuth({
+  ...authConfig,
   providers: [
     Google({
       clientId: process.env.GOOGLE_CLIENT_ID!,
@@ -24,7 +26,6 @@ export const { auth, handlers, signIn, signOut } = NextAuth({
       clientSecret: process.env.GITHUB_CLIENT_SECRET!,
     }),
   ],
-  secret: process.env.AUTH_SECRET,
   ...(isProd && {
     cookies: {
       sessionToken: {

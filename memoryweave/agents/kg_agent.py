@@ -55,9 +55,23 @@ importance_score rules:
 entity/relationship rules:
 - Only types: Person, Project, Preference, Fact, Organization, Event
 - Event: use for meetings, deadlines, launches, demos, decisions, milestones, or any time-bound occurrence
-- rel_type: works_at, works_on, lives_in, prefers, knows, part_of, uses, has, related_to, scheduled_for, decided_at, attended
+- rel_type: works_at, works_on, lives_in, prefers, knows, part_of, uses, has, related_to, scheduled_for, decided_at, attended, previously_worked_at, previously_lived_in
 - source and target must be names from the entities list above
 - If no entities found, use empty lists
+- If the turn only asks a question, return empty lists and importance_score 0.
+- List only entities mentioned in this turn. Keep each description under 15 words.
+- Reuse the exact name of a known entity when the turn refers to it.
+
+Examples of relationships (source, rel_type, target):
+- "I am Kim, a nurse at Acme" -> (User, works_at, Acme). The speaker is always "User", never "Kim"; put the name in the description of User.
+- "I left Acme and joined Zeta" -> (User, previously_worked_at, Acme), (User, works_at, Zeta)
+- "My brother Omar used to live in Rome" -> (User, has_brother, Omar), (Omar, previously_lived_in, Rome)
+- "I like jazz" -> (User, prefers, jazz)
+- Known entity "Project Nova": "Nova is due May 3" -> (Project Nova, scheduled_for, May 3)
+- "Nova has moved to June 9" -> (Project Nova, scheduled_for, June 9)
+
+Known entities:
+{known}
 
 Return ONLY the JSON object."""
 
@@ -75,7 +89,7 @@ _STOPWORDS: frozenset[str] = frozenset({
 _SINGLE_VALUED_RELS: frozenset[str] = frozenset({
     "works_at", "employed_by", "lives_in", "resides_in", "located_in",
     "born_in", "married_to", "role_at", "graduated_from", "reports_to",
-    "managed_by",
+    "managed_by", "scheduled_for",
 })
 
 _TYPE_COERCE: dict[str, str] = {
@@ -99,7 +113,7 @@ _ALLOWED_TYPES = {"Person", "Project", "Preference", "Fact", "Organization", "Ev
 class Entity(BaseModel):
     name: str
     type: str
-    description: str
+    description: str = ""
 
     @field_validator("type", mode="before")
     @classmethod
@@ -125,6 +139,25 @@ class FusedResult(BaseModel):
     importance_score: float
     entities: list[Entity]
     relationships: list[Relationship]
+
+
+_SPEAKER_NAME = re.compile(r"\b(?i:my name is|i am|i'm|call me)\s+([A-Z][\w-]*)(?![\w'’-])")
+
+
+def _tidy_names(result: FusedResult, text: str) -> FusedResult:
+    """The speaker -> "User"; "Project Atlas" (a Project) -> "Atlas"; an entity named just "Preference" -> its description."""
+    m = _SPEAKER_NAME.search(text)
+    # if the model already used "User", any other person is someone else
+    speaker = m.group(1) if m and not any(e.name == "User" for e in result.entities) else None
+    renamed = {}
+    for e in result.entities:
+        name = re.sub(rf"^{re.escape(e.type)}\b[\s:-]*", "", e.name, flags=re.I).strip() or e.description or e.name
+        if e.type == "Person" and speaker and name.split()[0] == speaker:  # the model often saves "I am Parth" as "Parth"
+            name, e.description = "User", f"{e.name}, {e.description}".rstrip(", ")
+        renamed[e.name], e.name = name, name
+    for r in result.relationships:
+        r.source, r.target = renamed.get(r.source, r.source), renamed.get(r.target, r.target)
+    return result
 
 
 class KGAgent:
@@ -162,13 +195,21 @@ class KGAgent:
         """Single LLM call: returns importance score + entities + relationships."""
         if not text.strip():
             return FusedResult(importance_score=0.0, entities=[], relationships=[])
+        # shortcut: only the newest 40 entities are listed, raise it once prompts can be longer than num_ctx 4096
+        nodes = list(self._store._graph.nodes(data=True))[-40:]
+        known = "\n".join(f"- {n}: {a.get('description', '')}" for n, a in nodes) or "(none)"
         try:
             response = self._extraction_llm.invoke(
-                [HumanMessage(content=_FUSED_PROMPT.format(text=text))]
+                [HumanMessage(content=_FUSED_PROMPT.format(text=text, known=known))]
             )
             raw = extract_text(response.content)
             data = _parse_llm_json(raw)
-            return FusedResult.model_validate(data)
+            # one half-formed link must not cost the whole message
+            data["relationships"] = [
+                r for r in data.get("relationships") or []
+                if isinstance(r, dict) and all(r.get(k) for k in ("source", "target", "rel_type"))
+            ]
+            return _tidy_names(FusedResult.model_validate(data), text)
         except Exception as e:
             print(f"[kg_agent] fused_extract failed: {e!r}")
             return FusedResult(importance_score=0.0, entities=[], relationships=[])
@@ -230,18 +271,26 @@ class KGAgent:
         else:
             nodes = self._store.traverse(entity_ids, max_hops=settings.kg_traversal_hops)
         self._store._maybe_maintain()
-        return self._store.format_context(nodes)
+        context = self._store.format_context(nodes)
+        # the model can't chain 3+ facts on its own, so hand it the chain
+        # shortcut: links only the first two seeds, extend if questions about 3+ things need it
+        link = self._store.find_link(entity_ids[0], entity_ids[1]) if len(entity_ids) >= 2 else []
+        if link:
+            lines = "\n".join(f"  ({s}, {r.replace('_', ' ')}, {t})" for s, r, t in link)
+            context = f"Link between {entity_ids[0]} and {entity_ids[1]}:\n{lines}\n\n" + context
+        return context
 
     def update_graph_sync(self, fused: FusedResult, episode_id: str) -> list[str]:
         """Update in-memory graph only — no persistence. For legacy sync paths (CLI/demo)."""
         for entity in fused.entities:
             self._store.upsert_node(entity.name, entity.type, entity.description)
         for rel in fused.relationships:
-            if (self._store._graph.has_node(rel.source)
-                    and self._store._graph.has_node(rel.target)):
-                for old_src, old_tgt in self._find_conflicts(rel):
-                    self._store._soft_supersede(old_src, old_tgt, rel.source, rel.target)
-                self._store.upsert_edge(rel.source, rel.target, rel.rel_type, rel.weight)
+            for name in (rel.source, rel.target):
+                if not self._store._graph.has_node(name):  # model linked it without listing it
+                    self._store.upsert_node(name, "Fact", "")
+            for old_src, old_tgt in self._find_conflicts(rel):
+                self._store._soft_supersede(old_src, old_tgt, rel.source, rel.target)
+            self._store.upsert_edge(rel.source, rel.target, rel.rel_type, rel.weight)
         return [e.name for e in fused.entities]
 
     async def update_graph(self, fused: FusedResult, episode_id: str) -> list[str]:

@@ -90,7 +90,12 @@ class KnowledgeGraphStore:
 
     def upsert_node(self, name: str, type_: str, description: str) -> None:
         if self._graph.has_node(name):
-            self._graph.nodes[name]["description"] = description
+            old = self._graph.nodes[name].get("description", "")
+            if name == "User" and old:
+                # the user's name and role live here: add to them, never replace them
+                description = old if description in old else f"{old}; {description}"[:300]
+            if description:
+                self._graph.nodes[name]["description"] = description
         else:
             self._graph.add_node(name, type=type_, description=description)
         # keep embedding cache in sync — only if embedder already loaded
@@ -99,16 +104,30 @@ class KnowledgeGraphStore:
             self._node_embeddings[name] = self._embed(self._node_text(name, attrs))
 
     def upsert_edge(self, source: str, target: str, rel_type: str, weight: float = 1.0) -> None:
+        if self._graph.has_edge(source, target):
+            data = self._graph[source][target]
+            # one edge per pair: let "used to"/"back at" facts and retired facts take the new relation
+            if rel_type != data.get("rel_type") and (
+                rel_type.startswith("previously_") or data.get("rel_type", "").startswith("previously_")
+            ) or not data.get("is_active", 1):
+                data.update(rel_type=rel_type, is_active=1, valid_until=None, superseded_by=None)
+            return
+        self._graph.add_edge(
+            source, target,
+            rel_type=rel_type,
+            weight=weight,
+            valid_from=datetime.now(timezone.utc).isoformat(),
+            valid_until=None,
+            is_active=1,
+            superseded_by=None,
+        )
+
+    def forget_edge(self, source: str, target: str) -> bool:
+        """Delete one fact (edge). Both names stay, other facts may use them."""
         if not self._graph.has_edge(source, target):
-            self._graph.add_edge(
-                source, target,
-                rel_type=rel_type,
-                weight=weight,
-                valid_from=datetime.now(timezone.utc).isoformat(),
-                valid_until=None,
-                is_active=1,
-                superseded_by=None,
-            )
+            return False
+        self._graph.remove_edge(source, target)
+        return True
 
     def _soft_supersede(
         self,
@@ -231,6 +250,20 @@ class KnowledgeGraphStore:
         if triple_lines:
             parts += ["\nRelationships:"] + triple_lines
         return "\n".join(parts)
+
+    def find_link(self, a: str, b: str, max_links: int = 4) -> list[tuple[str, str, str]]:
+        """Shortest chain of active facts between a and b, followed in either direction."""
+        undirected = nx.Graph()
+        for u, v, d in self._graph.edges(data=True):
+            if d.get("is_active", 1):
+                undirected.add_edge(u, v, fact=(u, d.get("rel_type", "related_to"), v))
+        try:
+            path = nx.shortest_path(undirected, a, b)
+        except (nx.NetworkXNoPath, nx.NodeNotFound):
+            return []
+        if len(path) - 1 > max_links:
+            return []
+        return [undirected[x][y]["fact"] for x, y in zip(path, path[1:])]
 
     def traverse_ppr(
         self,

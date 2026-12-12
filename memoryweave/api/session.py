@@ -66,8 +66,8 @@ class SessionState:
                     self.session_id,
                 )
 
-        turn_content = f"{user_input}\n{response}"
-        fused = await asyncio.to_thread(self.kg.fused_extract, turn_content)
+        # facts come from what the user said, never from the assistant's reply
+        fused = await asyncio.to_thread(self.kg.fused_extract, user_input)
         episode = self.episodic.write(msgs, importance_score=fused.importance_score)
         entity_names = await self.kg.update_graph(fused, episode_id=episode.id if episode else "")
         if episode and entity_names:
@@ -131,19 +131,18 @@ def clear_sessions() -> int:
 
 
 async def get_or_create_session(
-    session_id: str, provider: str = "ollama", user_config=None
+    session_id: str, provider: str = "ollama", user_config=None, user_id: str = ""
 ) -> SessionState:
     """Return existing session or build a new one, loading KG from PostgreSQL.
     Writes session metadata to Redis (if configured) for cross-instance awareness."""
     from memoryweave.db.redis_client import get_redis
 
-    user_id = user_config.user_id if user_config else ""
     key = f"{session_id}:{user_id}"
     redis_key = f"session_meta:{key}"
 
     if key not in _sessions:
         bundle: GraphWithAgents = await build_read_graph_with_state(
-            session_id, provider=provider, user_config=user_config
+            session_id, provider=provider, user_config=user_config, user_id=user_id
         )
         state = SessionState(
             session_id=session_id,

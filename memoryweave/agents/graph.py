@@ -17,47 +17,29 @@ from memoryweave.core.context_budget import build_context_block, format_context_
 from memoryweave.core.llm import extract_text, get_llm
 from memoryweave.core.state import MemoryWeaveState
 
-_BASE_SYSTEM = """\
-You are a memory-aware conversational assistant. You have been given structured \
-memory from past conversations — a knowledge graph of people, projects, and facts, \
-plus episodic recall of specific things discussed.
-
-Rules you must follow:
-1. Answer ONLY using the facts provided in the memory context below. Do not draw on \
-your training data or offer to search the web.
-2. If the memory context does not contain enough to answer, say: \
-"I don't have that in our conversation history yet."
-3. When answering, cite the specific memory naturally in prose — \
-e.g. "Based on what you told me, ..." or "From our earlier conversation, ..."
-4. Do NOT expose raw graph internals (weights, IDs, arrows) in your response. \
-Translate all graph facts into natural, conversational language.
-5. When the memory shows a chain of connections between people or facts, \
-narrate that chain clearly — walk through the links step by step.\
+_ANSWER_RULES = """\
+- In the facts, "User" is the person you are talking to: call them "you".
+- Answer in one short sentence. No preamble, no extra facts, no follow-up question.
+- If a "Link" section is given, it is the chain of facts connecting the two things in the question: answer with that chain. Do not say they are unconnected.
+- If the user says "explain" or "step by step", reply with a numbered list instead: one fact per line, nothing else.
+- If facts conflict, the most recent one is true.
+- Do not mention the memory or the graph.
+- If the facts do not contain the answer, reply only: "I don't know that yet."
 """
 
 _QUESTION_SYSTEM = """\
-You are a knowledge graph query engine. The user is directly querying their \
-personal knowledge graph. Your ONLY primary data source is the structured graph \
-context in the "Memory — Knowledge Graph" section below.
+You answer questions about the user from their saved facts, given below.
 
-Rules — follow these strictly:
-1. Answer PRIMARILY from the "Memory — Knowledge Graph" section (entity descriptions \
-   and relationship triples). If the KG section is populated, it is authoritative.
-2. The knowledge graph contains entity descriptions and relationship triples \
-   of the form (entity, relationship, entity). Use these to build your answer.
-3. You may consult "Memory — Past Episodes" ONLY as a secondary fallback when the \
-   knowledge graph section is empty or silent on the question. Never prefer episodes \
-   over graph facts when both are available.
-4. If neither the graph nor episodes contain enough to answer, respond with: \
-   "The knowledge graph doesn't have that information yet. \
-   Try telling me more about it in a conversation first."
-5. Translate graph facts into natural prose — do not expose node IDs, \
-   edge weights, or internal notation.
-6. For multi-hop queries (how are X and Y connected?), trace every hop \
-   explicitly: "X works on Project A, which is led by Y."
-7. Ignore the "Current Conversation" section entirely — it is not \
-   relevant to a knowledge graph query.\
-"""
+""" + _ANSWER_RULES
+
+_BASE_SYSTEM = """\
+You are the user's assistant. Their saved facts are given below.
+
+If the message is a statement, it is new information. Reply only with a short acknowledgement \
+such as "Got it." Never say you don't know it.
+
+If the message is a question, answer it from the facts and the current conversation:
+""" + _ANSWER_RULES
 
 
 @dataclass
@@ -131,7 +113,7 @@ def build_graph(session_id: str | None = None):
         ]
         for msg in msgs:
             working.add(msg)
-        turn_content = f"{state['user_input']}\n{state['response']}"
+        turn_content = state["user_input"]  # facts come only from the user's words
 
         t_fused = time.perf_counter()
         fused = kg.fused_extract(turn_content)
@@ -228,7 +210,7 @@ def build_graph_with_state(session_id: str | None = None) -> GraphWithAgents:
         ]
         for msg in msgs:
             working.add(msg)
-        turn_content = f"{state['user_input']}\n{state['response']}"
+        turn_content = state["user_input"]  # facts come only from the user's words
 
         t_fused = time.perf_counter()
         fused = kg.fused_extract(turn_content)
@@ -328,6 +310,7 @@ async def build_read_graph_with_state(
     provider: str | None = None,
     user_config=None,
     kg_backend=None,
+    user_id: str = "",
 ) -> GraphWithAgents:
     """Read-only graph: retrieval + conversational only, no write_node.
     Use for the API hot path; fire writes separately in a background task."""
@@ -335,7 +318,6 @@ async def build_read_graph_with_state(
     from memoryweave.memory.kg_store import KnowledgeGraphStore
 
     sid = session_id or str(uuid.uuid4())
-    user_id = user_config.user_id if user_config else ""
     working = WorkingMemoryAgent()
     episodic = EpisodicMemoryAgent(session_id=sid)
 

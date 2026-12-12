@@ -22,6 +22,7 @@ def get_llm(temperature: float = 0.7, provider: str | None = None, user_config: 
     return ChatOllama(
         model=settings.ollama_model,
         base_url=settings.ollama_base_url,
+        reasoning=False,  # qwen3.5 thinks by default: ~90s instead of ~1s per reply
         temperature=temperature,
         num_gpu=99,
         num_ctx=4096,
@@ -42,6 +43,7 @@ def get_extraction_llm(provider: str | None = None, user_config: UserModelConfig
     return ChatOllama(
         model=settings.ollama_model,
         base_url=settings.ollama_base_url,
+        reasoning=False,  # qwen3.5 thinks by default: ~90s instead of ~1s per reply
         temperature=0,
         format="json",
         num_gpu=99,

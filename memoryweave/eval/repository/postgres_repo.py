@@ -19,8 +19,8 @@ class PostgresMetricsRepository(MetricsRepository):
         async with self._pool.acquire() as conn:
             async with conn.transaction():
                 await conn.execute(
-                    "INSERT INTO sessions (id, turn_count) VALUES ($1, 0) ON CONFLICT (id) DO NOTHING",
-                    turn.session_id,
+                    "INSERT INTO sessions (id, user_id, turn_count) VALUES ($1, $2, 0) ON CONFLICT (id) DO NOTHING",
+                    turn.session_id, turn.user_id,
                 )
                 await conn.execute(
                     """

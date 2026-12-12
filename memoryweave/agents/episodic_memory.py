@@ -68,7 +68,9 @@ class EpisodicMemoryAgent:
         if not episodes:
             return ""
         lines = []
-        for ep in sorted(episodes, key=lambda e: e.importance_score, reverse=True):
-            ts = ep.timestamp.strftime("%Y-%m-%d")
-            lines.append(f"[{ts}, importance={ep.importance_score:.2f}] {ep.content}")
-        return "\n\n".join(lines)
+        for ep in sorted(episodes, key=lambda e: e.timestamp, reverse=True):
+            text = ep.content
+            if text.startswith("User: "):  # a chat turn: the assistant's old reply is not a fact
+                text = text[len("User: "):].split("\nAssistant: ")[0]
+            lines.append(f"- {text}")
+        return "Most recent first:\n" + "\n".join(lines)

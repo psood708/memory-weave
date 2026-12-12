@@ -1,7 +1,8 @@
 import App from '@/components/App';
+import type { Tab } from '@/components/Topbar';
 
-const VALID_TABS = ['conversation', 'evals', 'docs', 'files'] as const;
-type Tab = typeof VALID_TABS[number];
+// Kept here, not imported: values from a 'use client' module are not readable in a server component.
+const TABS: Tab[] = ['conversation', 'files', 'evals', 'docs', 'settings'];
 
 export default async function DashboardPage({
   searchParams,
@@ -9,6 +10,6 @@ export default async function DashboardPage({
   searchParams: Promise<{ tab?: string }>;
 }) {
   const { tab } = await searchParams;
-  const initialTab: Tab = VALID_TABS.includes(tab as Tab) ? (tab as Tab) : 'conversation';
+  const initialTab = TABS.find(id => id === tab) ?? 'conversation';
   return <App initialTab={initialTab} />;
 }

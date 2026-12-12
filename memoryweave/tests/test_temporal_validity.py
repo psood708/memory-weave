@@ -284,3 +284,34 @@ def test_full_supersession_flow_two_turns(tmp_path):
     ctx = agent.retrieve_context(seeds)
     assert "Anthropic" in ctx
     assert "Google" not in ctx
+
+
+def test_works_at_becomes_previously_worked_at(store):
+    store.upsert_edge("Alice", "Google", "works_at")
+    store.upsert_edge("Alice", "Google", "previously_worked_at")
+    assert store._graph["Alice"]["Google"]["rel_type"] == "previously_worked_at"
+
+
+def test_rejoining_makes_the_old_job_current(store):
+    store.upsert_edge("Alice", "Google", "previously_worked_at")
+    store.upsert_edge("Alice", "Google", "works_at")
+    assert store._graph["Alice"]["Google"]["rel_type"] == "works_at"
+
+
+def test_superseded_link_is_reactivated(store):
+    store.upsert_edge("Alice", "Google", "works_at", weight=0.7)
+    store._soft_supersede("Alice", "Google", "Alice", "Anthropic")
+    store.upsert_edge("Alice", "Google", "works_at")
+    data = store._graph["Alice"]["Google"]
+    assert data["is_active"] == 1 and data["valid_until"] is None and data["superseded_by"] is None
+    assert data["weight"] == 0.7
+
+
+def test_forget_edge_removes_only_that_fact(store):
+    store.upsert_edge("Alice", "Google", "works_at")
+    store.upsert_edge("Alice", "Anthropic", "previously_works_at")
+    assert store.forget_edge("Alice", "Google") is True
+    assert not store._graph.has_edge("Alice", "Google")
+    assert store._graph.has_edge("Alice", "Anthropic")
+    assert store._graph.has_node("Google")  # the name stays; only the fact goes
+    assert store.forget_edge("Alice", "Google") is False

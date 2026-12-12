@@ -158,7 +158,7 @@ async def chat_stream(
     user_config = await ModelConfigRepo(db).load(user_session.user_id)
 
     async def generate():
-        session: SessionState = await get_or_create_session(req.session_id, req.provider, user_config=user_config)
+        session: SessionState = await get_or_create_session(req.session_id, req.provider, user_config=user_config, user_id=user_session.user_id)
         t_start = time.perf_counter()
 
         invoke_task = asyncio.create_task(
@@ -266,17 +266,31 @@ async def chat_stream(
             except Exception:
                 logger.exception("eval_bus emit failed for question mode turn %d", session.turn_count)
         else:
-            asyncio.create_task(session.write_turn_async(
+            write_task = asyncio.create_task(session.write_turn_async(
                 req.message,
                 response_text,
                 total_latency_ms=int(latency * 1000),
                 kg_context=kg_context,
                 retrieved_episode_texts=ep_texts,
             ))
-            yield _sse("memory_updated", {})
+            try:
+                # shield: a client disconnect must not cancel the memory write
+                await asyncio.shield(write_task)
+                yield _sse("memory_updated", {})
+            except Exception:
+                logger.exception("memory write failed for turn %d", session.turn_count)
+
+    async def generate_or_error():
+        try:
+            async for chunk in generate():
+                yield chunk
+        except Exception:
+            logger.exception("chat turn failed")
+            hint = " Make sure Ollama is running." if req.provider == "ollama" else " Check your model settings."
+            yield _sse("error", {"message": "The model did not respond." + hint})
 
     return StreamingResponse(
-        generate(),
+        generate_or_error(),
         media_type="text/event-stream",
         headers={
             "Cache-Control": "no-cache",
@@ -310,7 +324,7 @@ async def get_memory(
     row = await db.fetchrow("SELECT user_id FROM sessions WHERE id = $1", session_id)
     if row is not None and row["user_id"] is not None and row["user_id"] != user_session.user_id:
         raise HTTPException(status_code=403, detail="Not authorized to access this session")
-    session: SessionState = await get_or_create_session(session_id, provider, user_config=user_config)
+    session: SessionState = await get_or_create_session(session_id, provider, user_config=user_config, user_id=user_session.user_id)
 
     working_turns: list[WorkingTurn] = []
     for msg in session.working.get():
@@ -362,6 +376,7 @@ async def get_memory(
                 degree=graph.degree(name),
                 weight=avg_weight,
                 description=attrs.get("description", ""),
+                kind=node_type,
             )
         )
 
@@ -373,6 +388,7 @@ async def get_memory(
                 t="e_" + tgt.lower().replace(" ", "_"),
                 rel=data.get("rel_type", ""),
                 w=round(data.get("weight", 1.0), 3),
+                active=bool(data.get("is_active", 1)) and not data.get("rel_type", "").startswith("previously_"),
             )
         )
 
@@ -426,12 +442,17 @@ async def clear_memory(
             raise HTTPException(status_code=403, detail="Not authorized to clear this session")
 
     user_config = await ModelConfigRepo(db).load(user_session.user_id)
-    session: SessionState = await get_or_create_session(req.session_id, req.provider, user_config=user_config)
+    session: SessionState = await get_or_create_session(req.session_id, req.provider, user_config=user_config, user_id=user_session.user_id)
 
     cleared = []
 
     if req.target in ("all", "working"):
         session.working.clear()
+        from memoryweave.db.redis_client import get_redis
+        r = get_redis()
+        if r is not None:
+            # otherwise the next request restores the cleared messages from this snapshot
+            await r.delete(f"working_mem:{req.session_id}:{user_session.user_id}")
         cleared.append("working")
 
     if req.target in ("all", "episodic"):
@@ -449,11 +470,37 @@ async def clear_memory(
         cleared.append("eval")
 
     from memoryweave.api.session import _sessions
-    user_id = user_config.user_id if user_config else ""
-    key = f"{req.session_id}:{user_id}"
+    key = f"{req.session_id}:{user_session.user_id}"
     _sessions.pop(key, None)
 
     return {"cleared": cleared}
+
+
+# ── POST /api/memory/forget ──────────────────────────────────────────────────
+
+class ForgetRequest(BaseModel):
+    session_id: str
+    provider: str = "ollama"
+    source: str  # node names, as /api/memory lists them
+    target: str
+
+
+@app.post("/api/memory/forget")
+async def forget_fact(
+    req: ForgetRequest,
+    user_session: UserSession = Depends(verify_session),
+    db: asyncpg.Connection = Depends(get_db),
+):
+    """Delete one saved fact from the caller's own graph."""
+    row = await db.fetchrow("SELECT user_id FROM sessions WHERE id = $1", req.session_id)
+    if row is not None and row["user_id"] is not None and row["user_id"] != user_session.user_id:
+        raise HTTPException(status_code=403, detail="Not authorized to change this session")
+    user_config = await ModelConfigRepo(db).load(user_session.user_id)
+    session: SessionState = await get_or_create_session(req.session_id, req.provider, user_config=user_config, user_id=user_session.user_id)
+    if not session.kg.store.forget_edge(req.source, req.target):
+        raise HTTPException(status_code=404, detail="No such fact")
+    await session.kg.store.save()
+    return {"forgotten": [req.source, req.target]}
 
 
 # ── GET /api/health ───────────────────────────────────────────────────────────
