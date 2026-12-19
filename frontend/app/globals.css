@@ -65,8 +65,7 @@ input[type='file']::file-selector-button { min-height: 44px; padding: 0 16px; ma
 
 /* ── shell ── */
 .app { min-height: 100vh; display: flex; flex-direction: column; }
-.topbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; padding: 10px 24px; border-bottom: 1px solid var(--line); background: var(--surface); }
-.brand { display: inline-flex; align-items: center; gap: 10px; min-height: 44px; font-family: var(--display); font-weight: 600; font-size: 20px; color: var(--ink); text-decoration: none; }
+.topbar { position: sticky; top: 0; z-index: 10; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; padding: 10px 24px; border-bottom: 1px solid var(--line); background: var(--surface); }.brand { display: inline-flex; align-items: center; gap: 10px; min-height: 44px; font-family: var(--display); font-weight: 600; font-size: 20px; color: var(--ink); text-decoration: none; }
 .brand:hover { color: var(--ink); }
 .dots { display: inline-flex; gap: 3px; } .dots i { width: 8px; height: 8px; border-radius: 50%; }
 .nav-list { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px; }
@@ -101,6 +100,13 @@ input[type='file']::file-selector-button { min-height: 44px; padding: 0 16px; ma
 
 /* ── memory panel and graph ── */
 .memory { flex: 1 1 480px; max-width: 100%; border-left: 1px solid var(--line); background: var(--surface); padding: 24px; display: flex; flex-direction: column; gap: 16px; }
+/* wide screens: chat and memory scroll on their own, so the top bar, message box and graph stay in view.
+   Must come after the rules above: same specificity, so order decides. */
+@media (min-width: 1100px) {
+  .app:has(.chat-wrap) { height: 100vh; }
+  .chat-wrap { overflow: hidden; flex-wrap: nowrap; }  /* wrapping lets the row grow to the panel's content and scroll as one */
+  .chat-main, .memory { overflow-y: auto; }
+}
 .graph { position: relative; height: 380px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg); }
 .graph svg { position: absolute; inset: 0; width: 100%; height: 100%; }
 .graph path { fill: none; vector-effect: non-scaling-stroke; stroke-linecap: round; }

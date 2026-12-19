@@ -38,12 +38,16 @@ export function toFacts(entities: RawEntity[], edges: RawEdge[]): Fact[] {
 
 // The answer's context arrives as prompt lines; keep the "(a, rel, b)" facts and say them as sentences.
 // shortcut: the backend cuts each line at 60 chars, so a very long fact is dropped; send structured facts if that bites.
+// Facts under a "Link between X and Y:" heading are the path the answer used; prefer those over the whole neighbourhood.
 export function sourceFacts(lines: string[]): string[] {
-  const said = lines.flatMap(l => {
-    const m = /^\((.+?), (.+?), (.+)\)$/.exec(l.trim());
-    return m ? [`${shown(m[1])} ${verbFor(m[1], m[2].replace(/ /g, '_'))} ${shown(m[3])}`] : [];
-  });
-  return [...new Set(said)];
+  const link: string[] = [], all: string[] = [];
+  let inLink = false;
+  for (const raw of lines) {
+    const l = raw.trim(), m = /^\((.+?), (.+?), (.+)\)$/.exec(l);
+    if (!m) { inLink = l.startsWith('Link between'); continue; }
+    (inLink ? link : all).push(`${shown(m[1])} ${verbFor(m[1], m[2].replace(/ /g, '_'))} ${shown(m[3])}`);
+  }
+  return [...new Set(link.length ? link : all)];
 }
 
 // Facts present now that were not there before: what the last message saved.

@@ -40,11 +40,13 @@ test('layout centres the user, rings out by distance, skips unlinked names, stay
   assert.deepEqual(layout([], []), []);
 });
 
-test('sourceFacts keeps only fact lines from the answer context, as sentences', () => {
-  // real lines from a done event: headers and truncated entity notes are dropped
-  const lines = ['Link between Biscotti and Brightpath:', '(User, has, Biscotti)', '(User, works at, Brightpath)', 'Entities:',
-    '- Biscotti (Fact): The name of the user\'s cat', '(User, has, Biscotti)', '(Daniel, previously_worked_at, Orbit Labs)'];
-  assert.deepEqual(sourceFacts(lines), ['You have Biscotti', 'You work at Brightpath', 'Daniel worked at Orbit Labs']);
+test('sourceFacts shows the linking facts when there are some, else every fact, as sentences', () => {
+  // real lines from a done event: the path comes first, then the whole neighbourhood
+  const lines = ['Link between Brightpath and Daniel:', '(User, works at, Brightpath)', '(User, works on, Atlas)', '(Daniel, works on, Atlas)',
+    'Entities:', '- Daniel (Person): Designer of the Atlas interface', 'Relationships:', '(User, prefers, Green Tea)', '(Daniel, works on, Atlas)'];
+  assert.deepEqual(sourceFacts(lines), ['You work at Brightpath', 'You work on Atlas', 'Daniel works on Atlas']);
+  const noPath = ['Entities:', '- Atlas (Project): x', 'Relationships:', '(User, has, Biscotti)', '(Daniel, previously_worked_at, Orbit Labs)', '(User, has, Biscotti)'];
+  assert.deepEqual(sourceFacts(noPath), ['You have Biscotti', 'Daniel worked at Orbit Labs']);
   assert.deepEqual(sourceFacts([]), []);
 });
 
