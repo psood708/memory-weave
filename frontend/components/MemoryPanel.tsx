@@ -1,11 +1,24 @@
 'use client';
-import { useMemo, useState } from 'react';
-import { hueFor, layout, shown, toFacts, type Fact, type RawEdge, type RawEntity } from '@/lib/memory';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { hueFor, layout, shown, spread, toFacts, type Fact, type RawEdge, type RawEntity } from '@/lib/memory';
 
 const SHAPE: Record<string, string> = { person: '999px', organization: '4px', company: '4px' };
+const NODE = { w: 130, h: 50 };  // a name button at its widest (.node max-width 140 incl. border) and two lines tall
 
 function Graph({ entities, edges, facts }: { entities: RawEntity[]; edges: RawEdge[]; facts: Fact[] }) {
-  const placed = useMemo(() => layout(entities, edges), [entities, edges]);
+  const box = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(0);
+  const rings = useMemo(() => layout(entities, edges), [entities, edges]);
+  useEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const ro = new ResizeObserver(([e]) => setWidth(e.contentRect.width));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [rings.length > 0]);  // the box only exists once there is something to draw
+  // tall enough that the names fill about half the box, so spread() has room
+  const height = Math.max(380, Math.min(900, width ? Math.ceil((rings.length * (NODE.w + 6) * (NODE.h + 6)) / (0.5 * width)) : 0));
+  const placed = useMemo(() => (width ? spread(rings, { w: width, h: height }, NODE) : rings), [rings, width, height]);
   const pos = useMemo(() => new Map(placed.map(p => [p.name, p])), [placed]);
   const [picked, setPicked] = useState<string | null>(null);
   const sel = picked && pos.has(picked) ? picked : (pos.has('User') ? 'User' : placed[0]?.name);
@@ -19,7 +32,7 @@ function Graph({ entities, edges, facts }: { entities: RawEntity[]; edges: RawEd
 
   return (
     <>
-      <div className="graph" role="group" aria-label={`Memory graph: ${placed.length} names, ${facts.length} links`}>
+      <div ref={box} className="graph" style={{ height }} role="group" aria-label={`Memory graph: ${placed.length} names, ${facts.length} links`}>
         <svg aria-hidden="true" viewBox="0 0 100 100" preserveAspectRatio="none">
           <path d={d(f => !f.past && !hot(f))} style={{ stroke: 'var(--edge)', strokeWidth: 1.5 }} />
           <path d={d(f => f.past && !hot(f))} style={{ stroke: 'var(--edge)', strokeWidth: 1.5, strokeDasharray: '5 5' }} />

@@ -313,5 +313,6 @@ def test_forget_edge_removes_only_that_fact(store):
     assert store.forget_edge("Alice", "Google") is True
     assert not store._graph.has_edge("Alice", "Google")
     assert store._graph.has_edge("Alice", "Anthropic")
-    assert store._graph.has_node("Google")  # the name stays; only the fact goes
+    assert not store._graph.has_node("Google")  # no facts left, so the name goes too
+    assert store._graph.has_node("Alice")  # still has the Anthropic fact
     assert store.forget_edge("Alice", "Google") is False
