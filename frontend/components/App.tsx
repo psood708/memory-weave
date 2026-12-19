@@ -96,7 +96,7 @@ export default function App(props: { initialTab?: Tab }) {
       onDone: (_meta, context) => {
         const sources = [
           ...sourceFacts((context?.nodes ?? []).map((n: { name: string }) => n.name)),
-          ...(context?.episodes ?? []).map((e: { text: string }) => `From an earlier chat: ${e.text}`),
+          ...(context?.episodes ?? []).map((e: { text: string }) => `From an earlier chat: “${e.text.replace(/^User:\s*/, '').split(/\s*Assistant:/)[0]}”`),  // keep what you said, not the transcript
         ].slice(0, 6);
         patch(botId, { streaming: false, text: acc, sources });
       },
