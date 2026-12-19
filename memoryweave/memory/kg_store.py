@@ -123,10 +123,13 @@ class KnowledgeGraphStore:
         )
 
     def forget_edge(self, source: str, target: str) -> bool:
-        """Delete one fact (edge). Both names stay, other facts may use them."""
+        """Delete one fact (edge), and any name it leaves with no facts at all."""
         if not self._graph.has_edge(source, target):
             return False
         self._graph.remove_edge(source, target)
+        for name in {source, target}:
+            if self._graph.degree(name) == 0:
+                self._graph.remove_node(name)
         return True
 
     def _soft_supersede(

@@ -36,6 +36,16 @@ export function toFacts(entities: RawEntity[], edges: RawEdge[]): Fact[] {
   });
 }
 
+// The answer's context arrives as prompt lines; keep the "(a, rel, b)" facts and say them as sentences.
+// shortcut: the backend cuts each line at 60 chars, so a very long fact is dropped; send structured facts if that bites.
+export function sourceFacts(lines: string[]): string[] {
+  const said = lines.flatMap(l => {
+    const m = /^\((.+?), (.+?), (.+)\)$/.exec(l.trim());
+    return m ? [`${shown(m[1])} ${verbFor(m[1], m[2].replace(/ /g, '_'))} ${shown(m[3])}`] : [];
+  });
+  return [...new Set(said)];
+}
+
 // Facts present now that were not there before: what the last message saved.
 export function newFacts(before: Fact[], after: Fact[]): Fact[] {
   const had = new Set(before.map(f => f.key + f.text));
@@ -56,7 +66,7 @@ export interface Placed { name: string; kind: string; x: number; y: number; link
 
 // Rings around the user: direct links on the first ring, their links on the next, and so on.
 // Children sit near their parent's angle so lines rarely cross. x, y are % of the box, kept 12..88.
-// shortcut: rings get crowded past ~30 names, switch to a force layout (d3-force) when graphs get that big
+// spread() then pushes apart any names that still overlap.
 export function layout(entities: RawEntity[], edges: RawEdge[]): Placed[] {
   const names = entities.map(e => e.name);
   const kind = new Map(entities.map(e => [e.name, e.kind || e.type]));
@@ -93,4 +103,26 @@ export function layout(entities: RawEntity[], edges: RawEdge[]): Placed[] {
     const clamp = (v: number) => Math.round(Math.min(88, Math.max(12, v)) * 10) / 10;
     return { name: n, kind: kind.get(n) || 'Thing', x: clamp(50 + r * Math.cos(a)), y: clamp(50 + r * Math.sin(a)), links: adj.get(n)!.size };
   });
+}
+
+// Pushes overlapping names apart, inside a box of box.w × box.h px; node is a name button's size in px.
+// Takes and returns x, y as % of the box, like layout().
+export function spread(placed: Placed[], box: { w: number; h: number }, node: { w: number; h: number }): Placed[] {
+  const W = node.w + 6, H = node.h + 6;  // 6px gap between buttons
+  const p = placed.map(n => ({ ...n, x: (n.x * box.w) / 100, y: (n.y * box.h) / 100 }));
+  const fit = (v: number, half: number, size: number) => Math.min(size - half, Math.max(half, v));
+  for (let round = 0; round < 400; round++) {
+    let moved = false;
+    for (let i = 0; i < p.length; i++) for (let j = i + 1; j < p.length; j++) {
+      const a = p[i], b = p[j], dx = b.x - a.x, dy = b.y - a.y, ox = W - Math.abs(dx), oy = H - Math.abs(dy);
+      if (ox <= 0 || oy <= 0) continue;
+      moved = true;
+      // move along the axis that needs the smaller push; each node takes half
+      if (ox / W < oy / H) { const s = (dx >= 0 ? 1 : -1) * ox / 2; a.x -= s; b.x += s; }
+      else { const s = (dy >= 0 ? 1 : -1) * oy / 2; a.y -= s; b.y += s; }
+    }
+    for (const n of p) { n.x = fit(n.x, node.w / 2, box.w); n.y = fit(n.y, node.h / 2, box.h); }
+    if (!moved) break;
+  }
+  return p.map(n => ({ ...n, x: Math.round((n.x / box.w) * 1000) / 10, y: Math.round((n.y / box.h) * 1000) / 10 }));
 }

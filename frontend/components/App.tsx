@@ -9,7 +9,7 @@ import Insights from './EvalDashboard';
 import Help from './Docs';
 import Settings from './Settings';
 import { fetchMemoryState, forgetFact, streamChat, type MemoryState, type Provider } from '@/lib/api';
-import { newFacts, toFacts, type Fact } from '@/lib/memory';
+import { newFacts, sourceFacts, toFacts, type Fact } from '@/lib/memory';
 
 const tabFromUrl = (fallback: Tab): Tab => {
   if (typeof window === 'undefined') return fallback;
@@ -82,18 +82,20 @@ export default function App(props: { initialTab?: Tab }) {
 
   const patch = (id: number, p: Partial<Msg>) => setMsgs(ms => ms.map(m => (m.id === id ? { ...m, ...p } : m)));
 
-  const onSend = (text: string, mode: Mode) => {
+  const onSend = async (text: string, mode: Mode) => {
     const userId = ++idRef.current, botId = ++idRef.current;
-    const before = memoryRef.current ? toFacts(memoryRef.current.entities, memoryRef.current.edges) : [];
     let acc = '', written = false;
     setSending(true);
     setMsgs(ms => [...ms, { id: userId, role: 'user', text }, { id: botId, role: 'bot', text: '', mode, streaming: true }]);
+    // Undo forgets every fact in the receipt, so diff against a real snapshot: never treat "not loaded yet" as "no facts".
+    const snap = memoryRef.current ?? (await reloadMemory().catch(() => null));
+    const before = snap ? toFacts(snap.entities, snap.edges) : null;
     streamChat(sessionId, text, provider, mode, {
       onAgentStep: () => {},
       onToken: t => { acc += t; patch(botId, { text: acc }); },
       onDone: (_meta, context) => {
         const sources = [
-          ...(context?.nodes ?? []).map((n: { name: string }) => n.name),
+          ...sourceFacts((context?.nodes ?? []).map((n: { name: string }) => n.name)),
           ...(context?.episodes ?? []).map((e: { text: string }) => `From an earlier chat: ${e.text}`),
         ].slice(0, 6);
         patch(botId, { streaming: false, text: acc, sources });
@@ -101,7 +103,8 @@ export default function App(props: { initialTab?: Tab }) {
       onMemoryUpdated: () => {
         written = true;
         reloadMemory()
-          .then(ms => patch(botId, { saved: newFacts(before, toFacts(ms.entities, ms.edges)) }))
+          // no snapshot: we cannot tell what is new, so offer nothing to undo rather than everything
+          .then(ms => patch(botId, { saved: before ? newFacts(before, toFacts(ms.entities, ms.edges)) : [] }))
           .catch(() => patch(botId, { saveFailed: true }));
       },
       onError: err => patch(botId, { streaming: false, error: true, text: err.message || 'The model did not respond.' }),
